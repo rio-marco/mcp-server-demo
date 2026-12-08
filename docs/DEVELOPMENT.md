@@ -16,6 +16,17 @@ npm run dev:token -- --user=alice --tenant=acme --roles=analyst --scopes=mcp:rea
 
 Options: `--user`, `--tenant`, `--roles` (comma separated), `--scopes`, `--email`, `--name`,
 `--ttl` (seconds). Dev tokens are refused when `AUTH_MODE=jwt`.
+Dev mode binds to loopback only. Set `AUTH_MODE=jwt` with HTTPS and a trusted issuer for
+networked deployments; do not expose the local dev endpoint through a tunnel.
+
+For a local stdio MCP client, build the project and configure it to launch
+`node /absolute/path/to/dist/stdio.js`. Set `MCP_STDIO_ACCESS_TOKEN` in the client process
+environment; the server verifies it with the configured JWT verifier. Stdio writes protocol
+frames only to stdout and sends diagnostics to stderr. Dev tokens are for local development
+and must not be exposed through a public HTTP endpoint or tunnel.
+
+For the isolated Phase 10E fixture and third-party client examples, see
+[`CLIENT_CONNECTION_GUIDE.md`](CLIENT_CONNECTION_GUIDE.md).
 
 ## Quality gates
 
@@ -31,6 +42,10 @@ npm run build
 
 Tests use `mongodb-memory-server` (no external MongoDB) and bind an ephemeral port, so they
 are safe to run in CI.
+
+The network hardening tests cover Host/Origin enforcement, CORS preflight, request-size and
+rate limits, trusted proxy handling, HTTPS enforcement, and graceful drain behavior. See
+[`PRODUCTION_DEPLOYMENT.md`](PRODUCTION_DEPLOYMENT.md) before configuring a remote listener.
 
 ## Conventions
 
@@ -98,6 +113,9 @@ ownership, and rate-limit examples. Related suites:
   batch rejection, session caps, SSE-aware reaping.
 - `tests/integration/metrics.test.ts` — metric correctness and endpoint security. Call
   `resetMetrics()` between tests because the registry is process-global.
+- `tests/integration/networkSecurity.test.ts` — Host/CORS, forwarded headers, HTTPS, request
+  size, authentication-failure and operation limits.
+- `tests/integration/externalJwt.test.ts` — local mock JWKS, signature/claims and key rotation.
 - `tests/unit/outboundUrl.test.ts` — SSRF URL/address validation (inject a fake resolver).
 
 ## Dependency notes

@@ -1,4 +1,7 @@
+import { createPublicKey } from "node:crypto";
+
 import { z } from "zod";
+import ipaddr from "ipaddr.js";
 
 import { ConfigurationError } from "../utils/errors.js";
 
@@ -25,6 +28,8 @@ const rawSchema = z.object({
   PUBLIC_BASE_URL: z.string().optional(),
   MONGODB_URI: z.string().optional(),
   MONGODB_DB_NAME: z.string().optional(),
+  MONGODB_MAX_POOL_SIZE: z.string().optional(),
+  MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.string().optional(),
 
   AUTH_MODE: z.enum(["jwt", "dev"]).optional(),
   JWT_ISSUER: z.string().optional(),
@@ -35,6 +40,10 @@ const rawSchema = z.object({
   JWT_TENANT_CLAIM: z.string().optional(),
   JWT_ROLES_CLAIM: z.string().optional(),
   JWT_SCOPES_CLAIM: z.string().optional(),
+  JWT_PERMISSIONS_CLAIM: z.string().optional(),
+  JWT_ROLE_MAPPINGS: z.string().optional(),
+  JWT_SCOPE_MAPPINGS: z.string().optional(),
+  JWT_PERMISSION_MAPPINGS: z.string().optional(),
   JWT_MAX_TOKEN_AGE_SECONDS: z.string().optional(),
   JWT_CLOCK_TOLERANCE_SECONDS: z.string().optional(),
   DEV_AUTH_JWT_SECRET: z.string().optional(),
@@ -46,15 +55,23 @@ const rawSchema = z.object({
 
   CORS_ALLOWED_ORIGINS: z.string().optional(),
   TRUST_PROXY: z.string().optional(),
+  HTTP_MAX_HEADER_SIZE_BYTES: z.string().optional(),
   REQUEST_BODY_LIMIT: z.string().optional(),
   MCP_BODY_LIMIT: z.string().optional(),
   RATE_LIMIT_WINDOW_MS: z.string().optional(),
   RATE_LIMIT_MAX: z.string().optional(),
   MCP_RATE_LIMIT_MAX: z.string().optional(),
+  MCP_IP_RATE_LIMIT_MAX: z.string().optional(),
+  MCP_AUTH_FAILURE_RATE_LIMIT: z.string().optional(),
+  MCP_INITIALIZE_RATE_LIMIT: z.string().optional(),
+  MCP_TOOLS_LIST_RATE_LIMIT: z.string().optional(),
+  MCP_TOOLS_CALL_RATE_LIMIT: z.string().optional(),
+  MCP_EXPENSIVE_TOOL_RATE_LIMIT: z.string().optional(),
   MCP_SESSION_TTL_MS: z.string().optional(),
   MCP_ALLOWED_HOSTS: z.string().optional(),
   MCP_MAX_SESSIONS: z.string().optional(),
   MCP_MAX_SESSIONS_PER_PRINCIPAL: z.string().optional(),
+  MCP_MAX_CONCURRENT_REQUESTS_PER_PRINCIPAL: z.string().optional(),
   METRICS_ENABLED: z.string().optional(),
   METRICS_TOKEN: z.string().optional(),
   AUTH_JIT_PROVISION: z.string().optional(),
@@ -71,6 +88,10 @@ export interface JwtAuthConfig {
   tenantClaim: string;
   rolesClaim: string;
   scopesClaim: string;
+  permissionsClaim: string;
+  roleMappings?: Record<string, string>;
+  scopeMappings?: Record<string, string>;
+  permissionMappings?: Record<string, string>;
   maxTokenAgeSeconds?: number;
   clockToleranceSeconds: number;
 }
@@ -91,16 +112,24 @@ export type AuthConfig = JwtAuthConfig | DevAuthConfig;
 
 export interface SecurityConfig {
   corsAllowedOrigins: string[];
-  trustProxy: boolean | number | string | undefined;
+  trustedProxyCidrs: string[];
+  maxHeaderSizeBytes: number;
   requestBodyLimit: string;
   mcpBodyLimit: string;
   rateLimitWindowMs: number;
   rateLimitMax: number;
   mcpRateLimitMax: number;
+  mcpIpRateLimitMax: number;
+  mcpAuthFailureRateLimit: number;
+  mcpInitializeRateLimit: number;
+  mcpToolsListRateLimit: number;
+  mcpToolsCallRateLimit: number;
+  mcpExpensiveToolRateLimit: number;
   sessionTtlMs: number;
   allowedHosts: string[];
   maxSessions: number;
   maxSessionsPerPrincipal: number;
+  maxConcurrentRequestsPerPrincipal: number;
 }
 
 export interface MetricsConfig {
@@ -116,7 +145,12 @@ export interface Config {
   port: number;
   logLevel: string;
   publicBaseUrl: string;
-  mongodb: { uri: string; dbName?: string };
+  mongodb: {
+    uri: string;
+    dbName?: string;
+    maxPoolSize: number;
+    serverSelectionTimeoutMs: number;
+  };
   auth: AuthConfig;
   oauth: { authorizationServer: string; scopesSupported: string[] };
   security: SecurityConfig;
@@ -171,6 +205,37 @@ function parseList(raw: string | undefined): string[] {
   ];
 }
 
+function parseClaimMappings(
+  name: string,
+  raw: string | undefined,
+  allowedTargets: ReadonlySet<string>,
+): Record<string, string> | undefined {
+  const value = nonEmpty(raw);
+  if (value === undefined) return undefined;
+  let mappings: unknown;
+  try {
+    mappings = JSON.parse(value);
+  } catch {
+    throw new ConfigurationError(`${name} must be a JSON object of external-to-internal names.`);
+  }
+  if (!mappings || typeof mappings !== "object" || Array.isArray(mappings)) {
+    throw new ConfigurationError(`${name} must be a JSON object of external-to-internal names.`);
+  }
+  const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [external, internal] of Object.entries(mappings)) {
+    if (
+      !external.trim() ||
+      external.length > 256 ||
+      typeof internal !== "string" ||
+      !allowedTargets.has(internal)
+    ) {
+      throw new ConfigurationError(`${name} contains an invalid mapping.`);
+    }
+    result[external] = internal;
+  }
+  return result;
+}
+
 function parseUrl(name: string, raw: string | undefined, requireHttps: boolean): URL {
   const value = nonEmpty(raw);
   if (value === undefined) throw new ConfigurationError(`${name} is required.`);
@@ -196,13 +261,42 @@ function normalizeBaseUrl(url: URL): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
-function parseTrustProxy(raw: string | undefined): boolean | number | string | undefined {
-  const value = nonEmpty(raw);
-  if (value === undefined) return undefined;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  if (/^\d+$/.test(value)) return Number(value);
-  return value;
+function parseTrustedProxyCidrs(raw: string | undefined): string[] {
+  const values = parseList(raw);
+  return values.map((value) => {
+    try {
+      if (value.includes("/")) {
+        const [, prefix] = ipaddr.parseCIDR(value);
+        if (prefix === 0) throw new Error("unrestricted range");
+        return value;
+      }
+      const address = ipaddr.parse(value);
+      return `${address.toString()}/${address.kind() === "ipv4" ? 32 : 128}`;
+    } catch {
+      throw new ConfigurationError("TRUST_PROXY must contain only trusted proxy IPs or CIDRs.");
+    }
+  });
+}
+
+function parseAllowedHosts(raw: string | undefined, publicBaseUrl: string): string[] {
+  const configured = parseList(raw);
+  const values = [new URL(publicBaseUrl).hostname, ...configured];
+  return [
+    ...new Set(
+      values.map((value) => {
+        try {
+          if (value.includes("/") || value.includes("*") || value.includes("@")) throw new Error();
+          const host = new URL(`http://${value}`);
+          if (host.pathname !== "/" || host.search || host.hash || host.username || host.password) {
+            throw new Error();
+          }
+          return host.hostname.toLowerCase();
+        } catch {
+          throw new ConfigurationError("MCP_ALLOWED_HOSTS must contain hostnames or IP addresses.");
+        }
+      }),
+    ),
+  ];
 }
 
 function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
@@ -235,13 +329,50 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!mongodbUri) {
     throw new ConfigurationError("MONGODB_URI is required.");
   }
+  if (isProduction) {
+    let mongo: URL;
+    try {
+      mongo = new URL(mongodbUri);
+    } catch {
+      throw new ConfigurationError("MONGODB_URI must be a valid MongoDB connection URI.");
+    }
+    const tlsOption = mongo.searchParams.get("tls") ?? mongo.searchParams.get("ssl");
+    const encrypted = tlsOption
+      ? ["true", "1"].includes(tlsOption.toLowerCase())
+      : mongo.protocol === "mongodb+srv:";
+    const unsafeTlsOptions = [
+      "tlsAllowInvalidCertificates",
+      "tlsAllowInvalidHostnames",
+      "tlsInsecure",
+    ];
+    if (
+      unsafeTlsOptions.some((option) =>
+        ["true", "1"].includes((mongo.searchParams.get(option) ?? "").toLowerCase()),
+      ) ||
+      ["false", "0"].includes((mongo.searchParams.get("sslValidate") ?? "").toLowerCase())
+    ) {
+      throw new ConfigurationError(
+        "MONGODB_URI must retain TLS certificate and hostname validation.",
+      );
+    }
+    if (!encrypted) {
+      throw new ConfigurationError("MONGODB_URI must enable TLS in production.");
+    }
+  }
 
   const logLevel = nonEmpty(raw.LOG_LEVEL) ?? (isTest ? "silent" : "info");
 
   const authMode = raw.AUTH_MODE ?? (isProduction ? "jwt" : "dev");
+  const host = nonEmpty(raw.HOST) ?? "127.0.0.1";
+  if (authMode === "dev" && !["127.0.0.1", "::1", "localhost"].includes(host.toLowerCase())) {
+    throw new ConfigurationError(
+      "AUTH_MODE=dev may only bind to localhost. Use AUTH_MODE=jwt for network deployment.",
+    );
+  }
   const tenantClaim = nonEmpty(raw.JWT_TENANT_CLAIM) ?? "tenant_id";
   const rolesClaim = nonEmpty(raw.JWT_ROLES_CLAIM) ?? "roles";
   const scopesClaim = nonEmpty(raw.JWT_SCOPES_CLAIM) ?? "scope";
+  const permissionsClaim = nonEmpty(raw.JWT_PERMISSIONS_CLAIM) ?? "permissions";
   const clockToleranceSeconds = parseInteger(
     "JWT_CLOCK_TOLERANCE_SECONDS",
     raw.JWT_CLOCK_TOLERANCE_SECONDS,
@@ -277,8 +408,42 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       clockToleranceSeconds,
     };
   } else {
+    const scopeTargets = new Set([
+      "mcp:read",
+      "mcp:write",
+      "profile:read",
+      "stats:read",
+      "report:read",
+      "report:write",
+      "invoice:read",
+      "invoice:write",
+    ]);
+    const permissionTargets = new Set([
+      "profile:read",
+      "stats:read",
+      "report:read",
+      "report:write",
+      "invoice:read",
+      "invoice:write",
+    ]);
+    const roleMappings = parseClaimMappings(
+      "JWT_ROLE_MAPPINGS",
+      raw.JWT_ROLE_MAPPINGS,
+      new Set(["admin", "analyst", "member", "viewer"]),
+    );
+    const scopeMappings = parseClaimMappings(
+      "JWT_SCOPE_MAPPINGS",
+      raw.JWT_SCOPE_MAPPINGS,
+      scopeTargets,
+    );
+    const permissionMappings = parseClaimMappings(
+      "JWT_PERMISSION_MAPPINGS",
+      raw.JWT_PERMISSION_MAPPINGS,
+      permissionTargets,
+    );
     const issuer = nonEmpty(raw.JWT_ISSUER);
     if (!issuer) throw new ConfigurationError("JWT_ISSUER is required when AUTH_MODE=jwt.");
+    parseUrl("JWT_ISSUER", issuer, isProduction);
     const audience = nonEmpty(raw.JWT_AUDIENCE) ?? publicBaseUrl;
     const algorithms = parseList(raw.JWT_ALGORITHMS);
     if (algorithms.length === 0) {
@@ -293,12 +458,30 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     }
     const jwksUri = nonEmpty(raw.JWT_JWKS_URI);
     const publicKeyPem = nonEmpty(raw.JWT_PUBLIC_KEY_PEM);
+    if (jwksUri && publicKeyPem) {
+      throw new ConfigurationError("Configure only one of JWT_JWKS_URI or JWT_PUBLIC_KEY_PEM.");
+    }
     if (!jwksUri && !publicKeyPem) {
       throw new ConfigurationError(
         "Either JWT_JWKS_URI or JWT_PUBLIC_KEY_PEM is required when AUTH_MODE=jwt.",
       );
     }
     if (jwksUri) parseUrl("JWT_JWKS_URI", jwksUri, isProduction);
+    if (publicKeyPem) {
+      if (/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(publicKeyPem)) {
+        throw new ConfigurationError("JWT_PUBLIC_KEY_PEM must contain a public key only.");
+      }
+      try {
+        const key = createPublicKey(publicKeyPem);
+        if (
+          !new Set(["rsa", "rsa-pss", "ec", "ed25519", "ed448"]).has(key.asymmetricKeyType ?? "")
+        ) {
+          throw new Error("unsupported key type");
+        }
+      } catch {
+        throw new ConfigurationError("JWT_PUBLIC_KEY_PEM must be a valid asymmetric public key.");
+      }
+    }
     auth = {
       mode: "jwt",
       issuer,
@@ -309,6 +492,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       tenantClaim,
       rolesClaim,
       scopesClaim,
+      permissionsClaim,
+      ...(roleMappings ? { roleMappings } : {}),
+      ...(scopeMappings ? { scopeMappings } : {}),
+      ...(permissionMappings ? { permissionMappings } : {}),
       clockToleranceSeconds,
       ...(() => {
         const maxAge = parseOptionalInteger(
@@ -368,19 +555,34 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     nodeEnv,
     isProduction,
     isTest,
-    host: nonEmpty(raw.HOST) ?? "0.0.0.0",
+    host,
     port: parseInteger("PORT", raw.PORT, { min: 1, max: 65_535, fallback: 8080 }),
     logLevel,
     publicBaseUrl,
     mongodb: {
       uri: mongodbUri,
       ...(nonEmpty(raw.MONGODB_DB_NAME) ? { dbName: nonEmpty(raw.MONGODB_DB_NAME) as string } : {}),
+      maxPoolSize: parseInteger("MONGODB_MAX_POOL_SIZE", raw.MONGODB_MAX_POOL_SIZE, {
+        min: 1,
+        max: 100,
+        fallback: 10,
+      }),
+      serverSelectionTimeoutMs: parseInteger(
+        "MONGODB_SERVER_SELECTION_TIMEOUT_MS",
+        raw.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+        { min: 1_000, max: 120_000, fallback: 10_000 },
+      ),
     },
     auth,
     oauth: { authorizationServer: authorizationServer.origin, scopesSupported },
     security: {
       corsAllowedOrigins,
-      trustProxy: parseTrustProxy(raw.TRUST_PROXY),
+      trustedProxyCidrs: parseTrustedProxyCidrs(raw.TRUST_PROXY),
+      maxHeaderSizeBytes: parseInteger(
+        "HTTP_MAX_HEADER_SIZE_BYTES",
+        raw.HTTP_MAX_HEADER_SIZE_BYTES,
+        { min: 1_024, max: 65_536, fallback: 16_384 },
+      ),
       requestBodyLimit: nonEmpty(raw.REQUEST_BODY_LIMIT) ?? "256kb",
       mcpBodyLimit: nonEmpty(raw.MCP_BODY_LIMIT) ?? "1mb",
       rateLimitWindowMs: parseInteger("RATE_LIMIT_WINDOW_MS", raw.RATE_LIMIT_WINDOW_MS, {
@@ -398,12 +600,42 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         max: 1_000_000,
         fallback: 60,
       }),
+      mcpIpRateLimitMax: parseInteger("MCP_IP_RATE_LIMIT_MAX", raw.MCP_IP_RATE_LIMIT_MAX, {
+        min: 1,
+        max: 1_000_000,
+        fallback: 120,
+      }),
+      mcpAuthFailureRateLimit: parseInteger(
+        "MCP_AUTH_FAILURE_RATE_LIMIT",
+        raw.MCP_AUTH_FAILURE_RATE_LIMIT,
+        { min: 1, max: 10_000, fallback: 20 },
+      ),
+      mcpInitializeRateLimit: parseInteger(
+        "MCP_INITIALIZE_RATE_LIMIT",
+        raw.MCP_INITIALIZE_RATE_LIMIT,
+        { min: 1, max: 10_000, fallback: 10 },
+      ),
+      mcpToolsListRateLimit: parseInteger(
+        "MCP_TOOLS_LIST_RATE_LIMIT",
+        raw.MCP_TOOLS_LIST_RATE_LIMIT,
+        { min: 1, max: 100_000, fallback: 120 },
+      ),
+      mcpToolsCallRateLimit: parseInteger(
+        "MCP_TOOLS_CALL_RATE_LIMIT",
+        raw.MCP_TOOLS_CALL_RATE_LIMIT,
+        { min: 1, max: 100_000, fallback: 60 },
+      ),
+      mcpExpensiveToolRateLimit: parseInteger(
+        "MCP_EXPENSIVE_TOOL_RATE_LIMIT",
+        raw.MCP_EXPENSIVE_TOOL_RATE_LIMIT,
+        { min: 1, max: 100_000, fallback: 20 },
+      ),
       sessionTtlMs: parseInteger("MCP_SESSION_TTL_MS", raw.MCP_SESSION_TTL_MS, {
         min: 30_000,
         max: 86_400_000,
         fallback: 1_800_000,
       }),
-      allowedHosts: parseList(raw.MCP_ALLOWED_HOSTS),
+      allowedHosts: parseAllowedHosts(raw.MCP_ALLOWED_HOSTS, publicBaseUrl),
       maxSessions: parseInteger("MCP_MAX_SESSIONS", raw.MCP_MAX_SESSIONS, {
         min: 1,
         max: 100_000,
@@ -417,6 +649,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
           max: 10_000,
           fallback: 20,
         },
+      ),
+      maxConcurrentRequestsPerPrincipal: parseInteger(
+        "MCP_MAX_CONCURRENT_REQUESTS_PER_PRINCIPAL",
+        raw.MCP_MAX_CONCURRENT_REQUESTS_PER_PRINCIPAL,
+        { min: 1, max: 1_000, fallback: 10 },
       ),
     },
     metrics: metricsEnabled ? { enabled: true, token: metricsToken as string } : { enabled: false },

@@ -8,6 +8,7 @@ describe("config", () => {
   it("loads a valid development configuration with defaults", () => {
     const config = loadConfig(makeTestEnv());
     expect(config.nodeEnv).toBe("test");
+    expect(config.host).toBe("127.0.0.1");
     expect(config.port).toBe(8080);
     expect(config.auth.mode).toBe("dev");
     expect(config.jitProvision).toBe(true);
@@ -26,6 +27,12 @@ describe("config", () => {
 
   it("rejects a dev secret shorter than 32 characters", () => {
     expect(() => loadConfig(makeTestEnv({ DEV_AUTH_JWT_SECRET: "short" }))).toThrow(/at least 32/);
+  });
+
+  it("does not allow development authentication to bind to a public interface", () => {
+    expect(() => loadConfig(makeTestEnv({ HOST: "0.0.0.0" }))).toThrow(
+      /may only bind to localhost/,
+    );
   });
 
   it("parses comma separated CORS origins", () => {
@@ -49,7 +56,7 @@ describe("config", () => {
       NODE_ENV: "production",
       PUBLIC_BASE_URL: "https://mcp.example.com",
       OAUTH_AUTHORIZATION_SERVER: "https://auth.example.com",
-      MONGODB_URI: "mongodb://127.0.0.1:27017/bai",
+      MONGODB_URI: "mongodb://127.0.0.1:27017/bai?tls=true",
       LOG_LEVEL: "silent",
     };
 
@@ -94,6 +101,75 @@ describe("config", () => {
           JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
         }),
       ).toThrow(/unsafe algorithm/);
+    });
+
+    it("rejects wildcard proxy trust and unencrypted MongoDB URIs", () => {
+      expect(() =>
+        loadConfig({
+          ...base,
+          AUTH_MODE: "jwt",
+          JWT_ISSUER: "https://auth.example.com",
+          JWT_AUDIENCE: "https://mcp.example.com",
+          JWT_ALGORITHMS: "RS256",
+          JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
+          TRUST_PROXY: "true",
+        }),
+      ).toThrow(/trusted proxy IPs or CIDRs/);
+
+      expect(() =>
+        loadConfig({
+          ...base,
+          MONGODB_URI: "mongodb://db.internal/bai",
+          AUTH_MODE: "jwt",
+          JWT_ISSUER: "https://auth.example.com",
+          JWT_AUDIENCE: "https://mcp.example.com",
+          JWT_ALGORITHMS: "RS256",
+          JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
+        }),
+      ).toThrow(/enable TLS in production/);
+
+      expect(() =>
+        loadConfig({
+          ...base,
+          MONGODB_URI: "mongodb://db.internal/bai?tls=true&tlsInsecure=true",
+          AUTH_MODE: "jwt",
+          JWT_ISSUER: "https://auth.example.com",
+          JWT_AUDIENCE: "https://mcp.example.com",
+          JWT_ALGORITHMS: "RS256",
+          JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
+        }),
+      ).toThrow(/certificate and hostname validation/);
+    });
+
+    it("accepts explicit external claim mappings and rejects unknown internal roles", () => {
+      const config = loadConfig({
+        ...base,
+        AUTH_MODE: "jwt",
+        JWT_ISSUER: "https://auth.example.com",
+        JWT_AUDIENCE: "https://mcp.example.com",
+        JWT_ALGORITHMS: "RS256",
+        JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
+        JWT_ROLE_MAPPINGS: '{"org_analyst":"analyst"}',
+        JWT_SCOPE_MAPPINGS: '{"invoice.view":"invoice:read"}',
+        JWT_PERMISSION_MAPPINGS: '{"invoice.read":"invoice:read"}',
+      });
+      expect(config.auth.mode).toBe("jwt");
+      if (config.auth.mode === "jwt") {
+        expect(config.auth.roleMappings).toEqual({ org_analyst: "analyst" });
+        expect(config.auth.scopeMappings).toEqual({ "invoice.view": "invoice:read" });
+        expect(config.auth.permissionMappings).toEqual({ "invoice.read": "invoice:read" });
+      }
+      expect(() =>
+        loadConfig({
+          ...base,
+          AUTH_MODE: "jwt",
+          JWT_ISSUER: "https://auth.example.com",
+          JWT_AUDIENCE: "https://mcp.example.com",
+          JWT_ALGORITHMS: "RS256",
+          JWT_JWKS_URI: "https://auth.example.com/.well-known/jwks.json",
+          JWT_ROLE_MAPPINGS: '{"org_admin":"superuser"}',
+        }),
+      ).toThrow(/invalid mapping/);
     });
 
     it("requires https PUBLIC_BASE_URL", () => {

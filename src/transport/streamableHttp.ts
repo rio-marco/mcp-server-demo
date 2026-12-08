@@ -1,11 +1,23 @@
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import express, { Router, type NextFunction, type Request, type Response } from "express";
+import express, {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from "express";
 
 import { authenticate } from "../auth/middleware.js";
 import type { TokenVerifier } from "../auth/tokenVerifier.js";
 import type { Config } from "../config/index.js";
 import { getLogger } from "../logging/index.js";
-import { mcpRateLimiter, originGuard } from "../middleware/security.js";
+import {
+  mcpAuthFailureRateLimiter,
+  mcpIpRateLimiter,
+  mcpOperationRateLimiter,
+  mcpRateLimiter,
+  originGuard,
+} from "../middleware/security.js";
 import { McpSessionManager, type AuthenticatedRequest } from "../server/sessionManager.js";
 import type { Principal } from "../types/principal.js";
 import { AppError } from "../utils/errors.js";
@@ -20,7 +32,7 @@ function handleRouteError(error: unknown, _req: Request, res: Response, next: Ne
     getLogger().error(
       {
         event: "mcp_error_after_headers",
-        err: error instanceof Error ? error.message : String(error),
+        errorType: error instanceof Error ? error.name : typeof error,
       },
       "Error after MCP response started",
     );
@@ -45,9 +57,17 @@ export function createMcpRouter(config: Config, verifier: TokenVerifier): McpRou
   sessions.start();
 
   const router = Router();
-  router.use(originGuard(config));
+  router.use(originGuard(config), mcpIpRateLimiter(config), mcpAuthFailureRateLimiter(config));
   const auth = authenticate(config, verifier);
   const limiter = mcpRateLimiter(config);
+  const operationLimiter = mcpOperationRateLimiter(config);
+  const requireJsonContentType: RequestHandler = (req, _res, next) => {
+    if (!req.is(["application/json", "application/*+json"])) {
+      next(new AppError("VALIDATION_ERROR", { message: "MCP POST requests must use JSON." }));
+      return;
+    }
+    next();
+  };
   const jsonParser = express.json({
     limit: config.security.mcpBodyLimit,
     type: ["application/json", "application/*+json"],
@@ -60,7 +80,7 @@ export function createMcpRouter(config: Config, verifier: TokenVerifier): McpRou
 
   const requireSessionId = (req: Request): string => {
     const sessionId = req.header("mcp-session-id");
-    if (!sessionId) {
+    if (!sessionId || sessionId.length > 256) {
       throw new AppError("VALIDATION_ERROR", {
         message: "The Mcp-Session-Id header is required.",
       });
@@ -68,30 +88,43 @@ export function createMcpRouter(config: Config, verifier: TokenVerifier): McpRou
     return sessionId;
   };
 
-  router.post("/", auth, limiter, jsonParser, async (req, res, next) => {
-    try {
-      const principal = requirePrincipal(req);
-      // The 2025-06-18+ protocol removed JSON-RPC batching; reject it explicitly
-      // instead of depending on transport behaviour.
-      if (Array.isArray(req.body)) {
-        throw new AppError("VALIDATION_ERROR", {
-          message: "JSON-RPC batches are not supported. Send a single request.",
-        });
-      }
-      const sessionId = req.header("mcp-session-id");
-      if (!sessionId) {
-        if (!isInitializeRequest(req.body)) {
+  router.post(
+    "/",
+    auth,
+    limiter,
+    requireJsonContentType,
+    jsonParser,
+    operationLimiter,
+    async (req, res, next) => {
+      try {
+        const principal = requirePrincipal(req);
+        // The 2025-06-18+ protocol removed JSON-RPC batching; reject it explicitly
+        // instead of depending on transport behaviour.
+        if (Array.isArray(req.body)) {
           throw new AppError("VALIDATION_ERROR", {
-            message: "A new MCP session must begin with an initialize request.",
+            message: "JSON-RPC batches are not supported. Send a single request.",
           });
         }
-        await sessions.create(principal, req as AuthenticatedRequest, res, req.body);
-        return;
+        const sessionId = req.header("mcp-session-id");
+        if (!sessionId) {
+          if (!isInitializeRequest(req.body)) {
+            throw new AppError("VALIDATION_ERROR", {
+              message: "A new MCP session must begin with an initialize request.",
+            });
+          }
+          await sessions.create(principal, req as AuthenticatedRequest, res, req.body);
+          return;
+        }
+        await sessions.handle(sessionId, principal, req as AuthenticatedRequest, res, req.body);
+      } catch (error) {
+        handleRouteError(error, req, res, next);
       }
-      await sessions.handle(sessionId, principal, req as AuthenticatedRequest, res, req.body);
-    } catch (error) {
-      handleRouteError(error, req, res, next);
-    }
+    },
+  );
+
+  router.head("/", (_req, res) => {
+    res.setHeader("Allow", "GET, POST, DELETE, OPTIONS");
+    res.status(405).end();
   });
 
   router.get("/", auth, limiter, async (req, res, next) => {
@@ -112,6 +145,13 @@ export function createMcpRouter(config: Config, verifier: TokenVerifier): McpRou
     } catch (error) {
       handleRouteError(error, req, res, next);
     }
+  });
+
+  router.all("/", (_req, res) => {
+    res.setHeader("Allow", "GET, POST, DELETE, OPTIONS");
+    res.status(405).json({
+      error: { code: "METHOD_NOT_ALLOWED", message: "This MCP HTTP method is not supported." },
+    });
   });
 
   return { router, sessions };

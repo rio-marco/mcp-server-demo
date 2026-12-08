@@ -45,7 +45,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
         event: "request_failed",
         code: appError.code,
         status: appError.status,
-        err: error instanceof Error ? error : undefined,
+        errorType: error instanceof Error ? error.name : typeof error,
       },
       "Request failed",
     );

@@ -39,7 +39,17 @@ const REDACT_PATHS = [
   "*.privateKey",
 ];
 
-export function createLogger(config: Config): Logger {
+export function createLogger(config: Config, options: { stdio?: boolean } = {}): Logger {
+  const baseOptions = {
+    level: config.logLevel,
+    base: { service: "bai-mcp-server", env: config.nodeEnv },
+    timestamp: pino.stdTimeFunctions.isoTime,
+    redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
+  };
+
+  // MCP stdio reserves stdout exclusively for protocol frames.
+  if (options.stdio) return pino(baseOptions, pino.destination(2));
+
   const prettyTransport =
     config.nodeEnv === "development"
       ? {
@@ -51,11 +61,8 @@ export function createLogger(config: Config): Logger {
       : {};
 
   return pino({
-    level: config.logLevel,
-    base: { service: "bai-mcp-server", env: config.nodeEnv },
-    timestamp: pino.stdTimeFunctions.isoTime,
+    ...baseOptions,
     ...prettyTransport,
-    redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
   });
 }
 

@@ -32,7 +32,7 @@ function registerConnectionListeners(): void {
     logger.info({ event: "db_reconnected" }, "MongoDB reconnected"),
   );
   mongoose.connection.on("error", (error) =>
-    logger.error({ event: "db_error", err: error.message }, "MongoDB error"),
+    logger.error({ event: "db_error", errorType: error.name }, "MongoDB error"),
   );
 }
 
@@ -42,8 +42,8 @@ export async function connectToDatabase(config: Config): Promise<void> {
 
   mongoose.set("strictQuery", true);
   await mongoose.connect(config.mongodb.uri, {
-    serverSelectionTimeoutMS: 10_000,
-    maxPoolSize: 10,
+    serverSelectionTimeoutMS: config.mongodb.serverSelectionTimeoutMs,
+    maxPoolSize: config.mongodb.maxPoolSize,
     autoIndex: !config.isProduction,
     ...(config.mongodb.dbName ? { dbName: config.mongodb.dbName } : {}),
   });

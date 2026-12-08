@@ -11,6 +11,12 @@ export interface TokenVerifier {
   verify(token: string): Promise<Principal>;
 }
 
+export interface TokenVerifierOptions {
+  /** Override remote JWKS cache timings for deterministic tests. */
+  jwksCooldownDuration?: number;
+  jwksCacheMaxAge?: number;
+}
+
 function claimString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
@@ -31,15 +37,23 @@ function claimList(value: unknown): string[] {
   return [];
 }
 
+function mappedClaimList(value: unknown, mappings?: Record<string, string>): string[] {
+  const claims = claimList(value);
+  if (!mappings) return claims;
+  return claims.flatMap((claim) =>
+    Object.hasOwn(mappings, claim) ? [mappings[claim] as string] : [],
+  );
+}
+
 function toPrincipal(payload: Record<string, unknown>, config: Config): Principal {
   const auth = config.auth;
   const userId = claimString(payload.sub);
-  if (!userId) {
+  if (!userId || userId.length > 256) {
     throw new AppError("INVALID_TOKEN", { message: "The access token is missing a subject." });
   }
 
   const tenantId = claimString(payload[auth.tenantClaim]);
-  if (!tenantId) {
+  if (!tenantId || tenantId.length > 128) {
     throw new AppError("INVALID_TOKEN", {
       message: "The access token is missing a tenant claim.",
     });
@@ -49,9 +63,18 @@ function toPrincipal(payload: Record<string, unknown>, config: Config): Principa
     throw new AppError("INVALID_TOKEN", { message: "The access token is missing an expiry." });
   }
 
-  const roles = claimList(payload[auth.rolesClaim]);
-  const scopes = claimList(payload[auth.scopesClaim]);
-  const explicitPermissions = claimList(payload.permissions ?? payload.permission);
+  const roles = mappedClaimList(
+    payload[auth.rolesClaim],
+    auth.mode === "jwt" ? auth.roleMappings : undefined,
+  );
+  const scopes = mappedClaimList(
+    payload[auth.scopesClaim],
+    auth.mode === "jwt" ? auth.scopeMappings : undefined,
+  );
+  const explicitPermissions = mappedClaimList(
+    payload[auth.mode === "jwt" ? auth.permissionsClaim : "permissions"] ?? payload.permission,
+    auth.mode === "jwt" ? auth.permissionMappings : undefined,
+  );
   const permissions = computeEffectivePermissions({ roles, scopes, explicit: explicitPermissions });
 
   const clientId = claimString(payload.client_id) ?? claimString(payload.azp);
@@ -80,7 +103,10 @@ function toPrincipal(payload: Record<string, unknown>, config: Config): Principa
  * audience, expiry and allowed algorithms are all validated by the JWT library;
  * this module never implements cryptography itself.
  */
-export function createTokenVerifier(config: Config): TokenVerifier {
+export function createTokenVerifier(
+  config: Config,
+  options: TokenVerifierOptions = {},
+): TokenVerifier {
   const auth = config.auth;
   const baseOptions: JWTVerifyOptions = {
     issuer: auth.issuer,
@@ -96,7 +122,14 @@ export function createTokenVerifier(config: Config): TokenVerifier {
     auth.mode === "dev"
       ? new TextEncoder().encode(auth.secret)
       : auth.jwksUri
-        ? createRemoteJWKSet(new URL(auth.jwksUri))
+        ? createRemoteJWKSet(new URL(auth.jwksUri), {
+            ...(options.jwksCooldownDuration !== undefined
+              ? { cooldownDuration: options.jwksCooldownDuration }
+              : {}),
+            ...(options.jwksCacheMaxAge !== undefined
+              ? { cacheMaxAge: options.jwksCacheMaxAge }
+              : {}),
+          })
         : createPublicKey(auth.publicKeyPem as string);
 
   return {

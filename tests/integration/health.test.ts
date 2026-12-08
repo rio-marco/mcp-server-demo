@@ -1,8 +1,10 @@
+import express from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 
 import { createApp } from "../../src/app.js";
 import type { DatabaseStatus } from "../../src/database/connection.js";
+import { createHealthRouter } from "../../src/server/health.js";
 import { makeTestConfig } from "../helpers/env.js";
 
 const connected: DatabaseStatus = { readyState: 1, state: "connected", connected: true };
@@ -29,6 +31,16 @@ describe("health endpoints", () => {
     const response = await request(app).get("/readyz");
     expect(response.status).toBe(503);
     expect(response.body.status).toBe("not_ready");
+  });
+
+  it("reports authentication configuration readiness without exposing provider details", async () => {
+    const app = express().use(
+      createHealthRouter({ getDbStatus: () => connected, isAuthConfigured: () => false }),
+    );
+    const response = await request(app).get("/readyz");
+    expect(response.status).toBe(503);
+    expect(response.body.checks).toEqual({ database: "up", authentication: "not_configured" });
+    expect(JSON.stringify(response.body)).not.toMatch(/issuer|jwks|secret|token/i);
   });
 
   it("echoes a well-formed request id", async () => {

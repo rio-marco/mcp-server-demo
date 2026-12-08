@@ -6,9 +6,10 @@ import { createApp } from "./app.js";
 import { loadConfig, setConfig } from "./config/index.js";
 import { connectToDatabase, disconnectFromDatabase } from "./database/connection.js";
 import { ensureIndexes } from "./database/indexes.js";
-import { createLogger, setRootLogger } from "./logging/index.js";
+import { createLogger, getLogger, setRootLogger } from "./logging/index.js";
 import { registerShutdownHandlers } from "./server/shutdown.js";
 import type { McpSessionManager } from "./server/sessionManager.js";
+import { waitForActiveToolCalls } from "./tools/executor.js";
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
   await ensureIndexes(config);
 
   const app = createApp({ config });
-  const server = createServer(app);
+  const server = createServer({ maxHeaderSize: config.security.maxHeaderSizeBytes }, app);
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -60,6 +61,17 @@ async function main(): Promise<void> {
     server,
     cleanup: [
       {
+        name: "active-tool-calls",
+        run: async () => {
+          if (!(await waitForActiveToolCalls(10_000))) {
+            getLogger().warn(
+              { event: "active_tool_shutdown_timeout" },
+              "Active MCP tool calls exceeded the shutdown drain deadline",
+            );
+          }
+        },
+      },
+      {
         name: "mcp-sessions",
         run: async () => {
           const sessions = app.locals.mcpSessionManager as McpSessionManager | undefined;
@@ -71,9 +83,8 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch((error: unknown) => {
+main().catch(() => {
   // Startup failures happen before request context exists; write to stderr only.
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`Fatal startup error: ${message}\n`);
+  process.stderr.write("Fatal startup error. Check configuration and service connectivity.\n");
   process.exitCode = 1;
 });

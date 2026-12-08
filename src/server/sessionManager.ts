@@ -65,6 +65,7 @@ export class McpSessionManager {
   /** In-flight initialize reservations per principal (not yet sessions). */
   private readonly reservationsByPrincipal = new Map<string, number>();
   private reservationCount = 0;
+  private readonly activeRequestsByPrincipal = new Map<string, number>();
   private sweeper: NodeJS.Timeout | null = null;
 
   constructor(private readonly config: Config) {}
@@ -89,13 +90,11 @@ export class McpSessionManager {
   }
 
   private transportOptions(): Record<string, unknown> {
-    const allowedHosts = this.config.security.allowedHosts;
-    if (allowedHosts.length === 0) return {};
     const allowedOrigins = [
       ...this.config.security.corsAllowedOrigins,
       new URL(this.config.publicBaseUrl).origin,
     ];
-    return { allowedHosts, allowedOrigins, enableDnsRebindingProtection: true };
+    return { allowedOrigins, enableDnsRebindingProtection: true };
   }
 
   private activeFor(key: string): number {
@@ -196,7 +195,7 @@ export class McpSessionManager {
     });
     transport.onerror = (error) => {
       logger.error(
-        { event: "mcp_transport_error", sessionId: sessionId ?? undefined, err: error.message },
+        { event: "mcp_transport_error", sessionId: sessionId ?? undefined, errorType: error.name },
         "MCP transport error",
       );
     };
@@ -275,6 +274,17 @@ export class McpSessionManager {
     const session = this.requireOwned(sessionId, principal, req);
     session.lastSeenAt = Date.now();
 
+    const countConcurrent = req.method === "POST";
+    if (countConcurrent) {
+      const active = this.activeRequestsByPrincipal.get(session.principalKey) ?? 0;
+      if (active >= this.config.security.maxConcurrentRequestsPerPrincipal) {
+        throw new AppError("RATE_LIMITED", {
+          message: "Too many concurrent MCP requests for this user. Retry shortly.",
+        });
+      }
+      this.activeRequestsByPrincipal.set(session.principalKey, active + 1);
+    }
+
     if (req.method === "GET") {
       session.activeStreams += 1;
       let released = false;
@@ -288,7 +298,15 @@ export class McpSessionManager {
       res.once("finish", release);
     }
 
-    await session.transport.handleRequest(req, res, parsedBody);
+    try {
+      await session.transport.handleRequest(req, res, parsedBody);
+    } finally {
+      if (countConcurrent) {
+        const remaining = (this.activeRequestsByPrincipal.get(session.principalKey) ?? 1) - 1;
+        if (remaining <= 0) this.activeRequestsByPrincipal.delete(session.principalKey);
+        else this.activeRequestsByPrincipal.set(session.principalKey, remaining);
+      }
+    }
   }
 
   async terminate(

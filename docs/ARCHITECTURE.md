@@ -4,18 +4,22 @@
 
 ```
                          ┌──────────────────────────────────────────────┐
-   MCP client  ──HTTP──▶ │ Express app (src/app.ts)                       │
+   MCP client ──HTTP───▶ │ Express / Streamable HTTP (src/app.ts)         │
    (Bearer JWT)          │                                                │
-                         │  requestContext ─▶ metrics ─▶ httpLogger        │
-                         │       ─▶ security ─▶ CORS ─▶ /healthz,/readyz   │
+   MCP client ──stdio──▶ │ Local stdio entry point (src/stdio.ts)         │
+   (verified JWT)        │                                                │
+                         │  requestContext ─▶ Host/HTTPS guards             │
+                         │       ─▶ metrics/logging/headers/global limiter  │
+                         │       ─▶ CORS ─▶ /healthz,/readyz                │
                          │       ─▶ OAuth metadata ─▶ /metrics (opt-in)     │
                          │       ─▶ /mcp router                            │
                          │                     │                            │
                          │        ┌────────────┴─────────────┐             │
                          │        │ originGuard (403)         │            │
+                         │        │ IP/auth failure limits   │            │
                          │        │ authenticate (JWT)        │            │
-                         │        │ mcpRateLimiter (per user) │            │
-                         │        │ express.json (body limit) │            │
+                         │        │ principal/op limits       │            │
+                         │        │ JSON type + size checks   │            │
                          │        └────────────┬─────────────┘             │
                          │                     ▼                            │
                          │        McpSessionManager (in-process)            │
@@ -35,19 +39,20 @@
 
 ## Request pipeline
 
-1. **Correlation & logging** (`requestContext`, `httpLogger`): assigns a request id, opens
-   an AsyncLocalStorage logger context, and emits structured access logs with redaction.
-2. **Metrics** (`metricsMiddleware`): records bounded-cardinality request counts and
-   durations; tool/auth/authz signals are recorded at their decision points.
-3. **Security headers & CORS**: `helmet` and a strict CORS policy (server-to-server clients
-   without an `Origin` are allowed; browser origins must be allow-listed).
-4. **Health & metadata**: `/healthz`, `/readyz`, and RFC 9728 metadata are unauthenticated.
-   `/metrics` is mounted only when metrics are enabled and requires a bearer token.
-5. **`/mcp` router**: `originGuard` (403 for a disallowed browser Origin) →
-   `authenticate` → `mcpRateLimiter` → `express.json({ limit })`, then session creation or
-   routing. JSON-RPC batches and missing session ids are rejected with `400`.
-6. **Global rate limit** applies to non-MCP routes (mounted after `/mcp`).
-7. **Errors**: centralized handler returns a stable, non-sensitive envelope.
+1. **Network guards**: Host is checked against the configured hostname allowlist. Production
+   `/mcp` requests require TLS directly or an `X-Forwarded-Proto: https` value from an
+   explicitly trusted proxy CIDR. Forwarded headers from other peers are ignored.
+2. **Correlation, metrics, and logs**: assigns a safe request id, records bounded-cardinality
+   metrics, and emits structured access logs without bodies or raw exception messages.
+3. **Security headers and global limiter**: `helmet` plus an IP limiter that also covers CORS
+   preflight and invalid requests; liveness/readiness have a narrow exemption.
+4. **CORS and health**: browser origins are allowlisted; server-to-server clients may omit
+   `Origin`. `/healthz`, `/readyz`, and RFC 9728 metadata are unauthenticated. `/metrics` is
+   opt-in and bearer-token protected.
+5. **`/mcp` router**: origin validation → per-IP/auth-failure limits → JWT authentication →
+   principal limit → JSON content type/body checks → per-operation/tool limits → session
+   routing. JSON-RPC batches, invalid methods, and missing session ids are rejected.
+6. **Errors**: centralized handler returns a stable, non-sensitive envelope.
 
 ## MCP session lifecycle
 
@@ -59,10 +64,14 @@
 - Sessions are capped globally and per principal; excess `initialize` requests get `429`.
   The manager also tracks in-flight initialization reservations so concurrent handshakes
   cannot exceed the caps.
+- Authenticated POST requests have a per-principal concurrent cap. Long-lived GET SSE
+  streams do not consume that cap and are counted once by request-based limiters, not per
+  event. Authentication is verified on every HTTP request.
 - The idle sweeper skips sessions with an open GET SSE stream, `transport.onclose` removes
   dead sessions immediately, and all sessions are closed during graceful shutdown.
 - The manager is in-process; horizontal scaling would require a shared/persistent session
   strategy.
+- Rate-limit storage is in-process as well, so replicas do not share counters.
 
 ## Pagination
 
@@ -94,18 +103,22 @@
 ## Layers
 
 - **Transport** (`src/transport`) — protocol edge only.
+- **stdio entry point** (`src/stdio.ts`) — verifies a configured bearer JWT, injects the
+  principal into the shared tool context, and writes diagnostics only to stderr.
 - **Server** (`src/server`) — MCP server factory, session manager, health, shutdown.
 - **Tools** (`src/tools`) — registry, executor (auth → validate → run → audit), tools,
   pagination cursor helpers.
 - **Services** (`src/services`) — persistence and provisioning logic.
 - **Domain** (`src/models`) — Mongoose schemas and indexes.
 - **Observability** (`src/observability`) — metrics registry, HTTP instrumentation, endpoint.
+- **Network controls** — exact hostname allowlist, explicit proxy CIDRs, HTTPS enforcement,
+  Node header cap, JSON media-type/body limits, and layered rate limits.
 - **Outbound safety** (`src/security`) — reusable URL/SSRF validation utilities.
 - **Cross-cutting** — config, logging, errors, middleware, auth, authorization.
 
 ## Data
 
 - `User` — `(tenantId, externalId)` unique; roles/permissions/status; JIT provisionable.
-- `Report` — tenant/user scoped, status/category/priority, timestamps and indexes, including
-  a `(tenantId, userId, createdAt, _id)` index for stable pagination.
+- `Report` and `Invoice` — tenant/user scoped; invoices store financial amounts in integer
+  paise. Both have compound indexes supporting scoped pagination.
 - `AuditLog` — redacted tool/auth events with optional TTL retention.

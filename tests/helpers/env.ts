@@ -7,6 +7,7 @@ export function makeTestEnv(
 ): Record<string, string | undefined> {
   return {
     NODE_ENV: "test",
+    HOST: "127.0.0.1",
     MONGODB_URI: "mongodb://127.0.0.1:27017/bai_mcp_test",
     PUBLIC_BASE_URL: "http://localhost:8080",
     AUTH_MODE: "dev",
@@ -17,6 +18,13 @@ export function makeTestEnv(
     LOG_LEVEL: "silent",
     RATE_LIMIT_MAX: "100000",
     MCP_RATE_LIMIT_MAX: "100000",
+    MCP_IP_RATE_LIMIT_MAX: "100000",
+    MCP_AUTH_FAILURE_RATE_LIMIT: "10000",
+    MCP_INITIALIZE_RATE_LIMIT: "10000",
+    MCP_TOOLS_LIST_RATE_LIMIT: "100000",
+    MCP_TOOLS_CALL_RATE_LIMIT: "100000",
+    MCP_EXPENSIVE_TOOL_RATE_LIMIT: "100000",
+    MCP_ALLOWED_HOSTS: "localhost,127.0.0.1",
     ...overrides,
   };
 }

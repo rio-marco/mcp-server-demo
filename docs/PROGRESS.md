@@ -1,6 +1,6 @@
 # Implementation Progress
 
-## Status: Phases 1–5 complete
+## Status: Phases 1–5, 9A, and 10A–10E complete
 
 | Phase | Scope                                                                                                                        | Status |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------- | ------ |
@@ -9,8 +9,17 @@
 | 3     | MCP server: tools, executor, MCP server factory, session manager, Streamable HTTP transport, app wiring                      | Done   |
 | 4     | Documentation & hardening (this doc set, smoke test, dependency fix)                                                         | Done   |
 | 5     | Pagination, SSRF URL utilities, metrics, and MCP protocol compatibility fixes (Origin, session status codes, batching, caps) | Done   |
+| 9A    | Invoice MCP tools, paise calculations, ownership isolation, permissions, and demo client                                     | Done   |
+| 10A   | Transport-neutral tool context and authenticated stdio transport                                                             | Done   |
+| 10B   | Independent native HTTP and stdio wire interoperability and ownership tests                                                  | Done   |
+| 10C   | External JWT issuer verification, principal mapping, and OAuth architecture review                                           | Done   |
+| 10D   | Production network controls, layered abuse limits, readiness and graceful drain                                              | Done   |
+| 10E   | Real-client interoperability smoke tests with Inspector, Node SDK client, and Python SDK client                              | Done   |
 
-## Verification (last run)
+## Historical verification
+
+The following records the last verification before the Phase 10 stdio work; rerun checks
+after completing the current phase.
 
 - `npm run typecheck` — clean
 - `npm run lint` — clean
@@ -109,3 +118,31 @@
 - Optional persistence of MCP sessions if horizontal scaling is needed (manager is
   in-process).
 - Activate the outbound HTTP guard only when a tool/client that fetches remote URLs exists.
+
+## Phase 10
+
+See [`PHASE10_UNIVERSAL_MCP.md`](PHASE10_UNIVERSAL_MCP.md) for the platform-independent MCP
+roadmap. Phases 10A–10E add authenticated stdio, independent wire-level tests,
+provider-neutral JWT verification, network hardening, and real-client interoperability while
+reusing verified identity, authorization, validation, audit, and tool execution. OAuth
+authorization-server implementation and multi-replica session/rate-limit infrastructure
+remain planned.
+
+## Phase 10D verification
+
+- Network hardening covers exact Host allowlisting, explicit trusted proxy CIDRs, HTTPS for
+  production MCP, header/body limits, method/content-type checks, layered rate limits, and
+  per-principal POST concurrency caps.
+- `/readyz` reports only database and static auth configuration status. Shutdown drains HTTP
+  work/SSE up to its deadline before closing sessions/database; stdio waits for active tool
+  calls up to its deadline.
+
+## Phase 10E verification
+
+- MCP Inspector CLI 2.17.0, Node SDK client 1.32.2, and official Python SDK 2.3.0 completed
+  local HTTP/stdio interoperability checks; protocol version `2025-11-25` was observed.
+- Invoice create/read/persisted retrieval and concurrent user/tenant/session-isolation checks
+  passed against an in-memory MongoDB fixture.
+- `npm test` — 145 tests across 21 files passed.
+- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build`, and
+  `git diff --check` — passed.

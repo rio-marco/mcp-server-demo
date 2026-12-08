@@ -13,11 +13,24 @@
 - **JWT mode** (`AUTH_MODE=jwt`): tokens are verified with `jose` against the configured
   issuer, audience, expiration (plus optional max token age), clock tolerance, and an
   **asymmetric algorithm allowlist** (`RS*`, `PS*`, `ES*`, `EdDSA`). Symmetric algorithms
-  are rejected at config load. Keys come from a JWKS URI or a pinned PEM public key.
+  are rejected at config load. Keys come from a JWKS URI or a pinned PEM public key. `nbf`
+  is enforced by the JWT library. Remote JWKS refresh/caching is managed by `jose`.
+- Optional `JWT_ROLE_MAPPINGS`, `JWT_SCOPE_MAPPINGS`, and
+  `JWT_PERMISSION_MAPPINGS` map verified provider claim values to internal policy names.
+  When a map is set, unmapped values are ignored; internal targets are validated during
+  startup. When maps are omitted, legacy identity mapping is retained.
+- The configured tenant claim and verified `sub` identify the account under the configured
+  issuer. JIT provisioning is disabled by default in production; persisted suspended
+  accounts are rejected when resolved.
 - **Dev mode** (`AUTH_MODE=dev`): HS256 tokens minted by `npm run dev:token`. This mode is
   **rejected in production** by configuration validation.
 - **Challenges**: unauthenticated `/mcp` requests return `401` with a RFC 6750
   `WWW-Authenticate: Bearer ... resource_metadata="..."` header.
+- **stdio**: the local process transport requires `MCP_STDIO_ACCESS_TOKEN`, verifies it with
+  the same configured JWT verifier, and uses the resulting principal for all calls in that
+  process. Diagnostics are sent to stderr; stdout is protocol-only. This is local process
+  authentication, not a public endpoint, and `AUTH_MODE=dev` must never be exposed over a
+  network listener or tunnel.
 
 ## Authorization
 
@@ -27,6 +40,12 @@
   presence, and write-vs-read consistency (write tools must require a write permission).
 - Tools never accept identity parameters. Input schemas are `.strict()`; fields such as
   `userId`/`tenantId` are rejected, preventing identity smuggling.
+
+The server is an OAuth-protected resource, not an authorization server. RFC 9728 Protected
+Resource Metadata is published, but this repository does not issue tokens, publish
+Authorization Server Metadata, register clients, run Authorization Code + PKCE, or manage
+refresh tokens. Use a maintained external OAuth 2.1/OIDC provider; metadata advertisement
+does not mean OAuth authorization is implemented here.
 
 ## Tenant & user isolation
 
@@ -52,12 +71,18 @@
 
 ## Origin & DNS rebinding
 
+- `Host` is checked on all HTTP routes against the `PUBLIC_BASE_URL` hostname plus
+  configured `MCP_ALLOWED_HOSTS` aliases. The Express guard does not rely on a forwarded
+  host value; the transport also validates allowed Origins.
 - `Origin` is enforced on `/mcp` by default. Browser requests must match `PUBLIC_BASE_URL`
   or an entry in `CORS_ALLOWED_ORIGINS`; any other Origin receives `403`. Requests without
   an `Origin` header (server-to-server MCP clients) are allowed.
-- When `MCP_ALLOWED_HOSTS` is set, the SDK transport additionally enforces its Host/Origin
-  allowlist and DNS-rebinding protection. `Host` matching includes the port, so configure it
-  for the exact public authority (and account for `TRUST_PROXY` behind a proxy).
+- DNS-rebinding protection is always enabled. CORS never enables credentials or wildcard
+  origins. Production MCP requests require HTTPS, either on the Node socket or through an
+  `X-Forwarded-Proto: https` from a trusted proxy.
+- `TRUST_PROXY` accepts explicit IP addresses/CIDRs only. Forwarded client/protocol headers
+  from other peers do not affect Express's `req.ip` or `req.secure`. Configure the immediate
+  proxy network narrowly and firewall Node to accept connections only from it.
 
 ## Metrics endpoint
 
@@ -72,16 +97,25 @@
 ## Input handling & limits
 
 - Strict Zod validation on tool input **and** output.
-- Separate JSON body limits: `REQUEST_BODY_LIMIT` (general) and `MCP_BODY_LIMIT` (MCP).
+- Node caps request headers with `HTTP_MAX_HEADER_SIZE_BYTES`; MCP POST requires JSON and is
+  bounded by `MCP_BODY_LIMIT`. `REQUEST_BODY_LIMIT` is reserved for future general JSON
+  endpoints.
 - Payload-too-large and malformed-JSON errors map to safe `413`/`400` envelopes.
 - Listing tools cap page size at 100 and offset at 10 000, reject malformed cursors, and
   always scope queries to the caller's `(tenantId, userId)`.
 
 ## Rate limiting
 
-- Global limiter on non-MCP routes keyed by normalized IP.
-- Dedicated MCP limiter keyed by the **verified user id** (falls back to IP), applied after
-  authentication and before MCP handling.
+- Global IP limiter covers HTTP routes and preflight; health probes are exempt.
+- MCP has a pre-authentication IP cap, a completed-401 failure counter, a verified
+  tenant/user request cap, per-operation limits for initialize, `tools/list`, and
+  `tools/call`, plus a lower cap for expensive tools. All windows are configurable.
+- Per-principal concurrent POST calls are capped. Long-lived SSE GET connections are
+  counted once on connect and never occupy POST concurrency slots.
+- Rate-limit counters are in-process. Multiple replicas do not share counters.
+- Stdio does not pass through HTTP rate-limit middleware. It is a local process interface;
+  deployments must use MCP host and operating-system process controls to constrain local
+  process abuse.
 
 ## Logging & auditing
 
@@ -99,13 +133,28 @@
 - `AUTH_MODE=jwt` with `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_ALGORITHMS`, and `JWT_JWKS_URI`
   or `JWT_PUBLIC_KEY_PEM`.
 - `AUTH_JIT_PROVISION=false` unless intentional; provision users out-of-band.
-- Set `MCP_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` for the deployment domain.
-- Configure `TRUST_PROXY` to match the proxy topology so rate limiting keys correctly.
+- Set `MCP_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` for the deployment domain; CORS values
+  must be explicit HTTPS origins, never `*`.
+- Set `HOST=127.0.0.1` for a same-host proxy, or a private interface for a separate proxy;
+  firewall the Node listener. Dev auth is restricted to loopback and must never be tunneled.
+- Configure `TRUST_PROXY` with the immediate proxy IP/CIDR only. Nginx must overwrite
+  `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto` based on the connection.
+- Set `MONGODB_URI` with TLS enabled and certificate verification intact; restrict database
+  network access to app hosts. Tune the pool/selection timeout for the deployment.
+- Align reverse-proxy body/header limits with `MCP_BODY_LIMIT` and
+  `HTTP_MAX_HEADER_SIZE_BYTES`; disable proxy buffering for SSE.
 - Keep `METRICS_ENABLED=false` unless scraping is required; if enabled, set a strong
   `METRICS_TOKEN`, restrict the endpoint at the network edge, and scrape over TLS.
 - Tune `MCP_MAX_SESSIONS` / `MCP_MAX_SESSIONS_PER_PRINCIPAL` for your expected concurrency.
-- Rotate and keep secrets out of source control; terminate TLS at the edge or app.
+- Monitor auth failures, 429 rates, DB readiness, active sessions, and audit write errors.
+- Rotate and keep secrets out of source control; terminate TLS at the HTTPS reverse proxy
+  or use a separately reviewed TLS-terminating deployment in front of this HTTP listener.
 - Set `AUDIT_LOG_RETENTION_DAYS` to satisfy your retention policy.
+
+See [`PRODUCTION_DEPLOYMENT.md`](PRODUCTION_DEPLOYMENT.md) for provider-neutral reverse
+proxy, Nginx, network, monitoring, and shutdown examples. These controls do not by themselves
+establish production readiness; perform an environment-specific security review and load
+test.
 
 ## Outbound URL safety (SSRF)
 

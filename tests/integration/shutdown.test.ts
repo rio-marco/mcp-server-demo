@@ -59,4 +59,39 @@ describe("graceful shutdown", () => {
     ).resolves.toBeUndefined();
     expect(server.listening).toBe(false);
   });
+
+  it("drains active HTTP requests before closing sessions and database tasks", async () => {
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let finishResponse!: () => void;
+    server = createServer((_req, res) => {
+      markStarted();
+      finishResponse = () => res.end("drained");
+    });
+    const port = await listen(server);
+    const responsePromise = fetch(`http://127.0.0.1:${port}/work`);
+    await started;
+
+    let cleanupCalled = false;
+    const shutdownPromise = gracefulShutdown({
+      server,
+      timeoutMs: 2_000,
+      cleanup: [
+        {
+          name: "runtime",
+          run: () => {
+            cleanupCalled = true;
+          },
+        },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(cleanupCalled).toBe(false);
+    finishResponse();
+    expect(await (await responsePromise).text()).toBe("drained");
+    await shutdownPromise;
+    expect(cleanupCalled).toBe(true);
+  });
 });

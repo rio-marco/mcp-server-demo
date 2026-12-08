@@ -20,7 +20,7 @@ export interface TestServer {
 
 export async function startTestServer(config: Config): Promise<TestServer> {
   const app = createApp({ config, getDbStatus: () => connected });
-  const server = createServer(app);
+  const server = createServer({ maxHeaderSize: config.security.maxHeaderSizeBytes }, app);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {

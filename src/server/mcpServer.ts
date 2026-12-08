@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import { randomUUID } from "node:crypto";
 
 import { SERVICE_NAME, SERVICE_VERSION } from "../config/constants.js";
 import { getRequestContext } from "../logging/index.js";
@@ -38,11 +39,31 @@ function readString(bag: Record<string, unknown> | undefined, key: string): stri
   return typeof value === "string" ? value : undefined;
 }
 
+export type ToolContextResolver = (authInfo: AuthInfo | undefined) => ToolContext | undefined;
+
+function resolveHttpToolContext(authInfo: AuthInfo | undefined): ToolContext | undefined {
+  const principal = readPrincipal(authInfo);
+  if (!principal) return undefined;
+
+  const bag = authInfo?.extra as Record<string, unknown> | undefined;
+  const requestId = getRequestContext()?.requestId ?? readString(bag, "requestId") ?? randomUUID();
+  const ip = readString(bag, "ip");
+  const userAgent = readString(bag, "userAgent");
+  return {
+    principal,
+    requestId,
+    ...(ip ? { ip } : {}),
+    ...(userAgent ? { userAgent } : {}),
+  };
+}
+
 /**
  * Creates a fresh MCP server instance. Each streamable HTTP session gets its
  * own instance so concurrent authenticated clients are fully isolated.
  */
-export function createMcpServer(): McpServer {
+export function createMcpServer(
+  resolveToolContext: ToolContextResolver = resolveHttpToolContext,
+): McpServer {
   const server = new McpServer({ name: SERVICE_NAME, version: SERVICE_VERSION });
 
   for (const tool of tools) {
@@ -61,28 +82,13 @@ export function createMcpServer(): McpServer {
         },
       },
       async (args, extra) => {
-        const authInfo = extra.authInfo;
-        const principal = readPrincipal(authInfo);
-        if (!principal) {
+        const ctx = resolveToolContext(extra.authInfo);
+        if (!ctx) {
           return {
             content: [{ type: "text", text: "Authentication is required." }],
             isError: true,
           };
         }
-
-        const bag = authInfo?.extra as Record<string, unknown> | undefined;
-        const requestId =
-          getRequestContext()?.requestId ?? readString(bag, "requestId") ?? "unknown";
-        const ip = readString(bag, "ip");
-        const userAgent = readString(bag, "userAgent");
-
-        const ctx: ToolContext = {
-          principal,
-          requestId,
-          ...(ip ? { ip } : {}),
-          ...(userAgent ? { userAgent } : {}),
-        };
-
         return executeTool({ tool, rawInput: args, ctx });
       },
     );

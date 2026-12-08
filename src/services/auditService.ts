@@ -58,7 +58,7 @@ export async function recordAudit(event: AuditEvent): Promise<void> {
       {
         event: "audit_write_failed",
         requestId: event.requestId,
-        err: error instanceof Error ? error.message : String(error),
+        errorType: error instanceof Error ? error.name : typeof error,
       },
       "Failed to persist audit log",
     );

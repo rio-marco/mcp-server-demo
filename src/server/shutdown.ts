@@ -29,22 +29,6 @@ export async function gracefulShutdown(options: GracefulShutdownOptions): Promis
   });
   options.server.closeIdleConnections?.();
 
-  for (const task of options.cleanup ?? []) {
-    try {
-      await task.run();
-      logger.info({ event: "shutdown_task_done", task: task.name }, "Shutdown task complete");
-    } catch (error) {
-      logger.error(
-        {
-          event: "shutdown_task_failed",
-          task: task.name,
-          err: error instanceof Error ? error.message : String(error),
-        },
-        "Shutdown task failed",
-      );
-    }
-  }
-
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), timeoutMs);
@@ -61,6 +45,24 @@ export async function gracefulShutdown(options: GracefulShutdownOptions): Promis
     );
     options.server.closeAllConnections?.();
     await closed;
+  }
+
+  // Drain requests and SSE connections before closing sessions or MongoDB so
+  // in-flight tool execution is not cut off immediately on signal receipt.
+  for (const task of options.cleanup ?? []) {
+    try {
+      await task.run();
+      logger.info({ event: "shutdown_task_done", task: task.name }, "Shutdown task complete");
+    } catch (error) {
+      logger.error(
+        {
+          event: "shutdown_task_failed",
+          task: task.name,
+          errorType: error instanceof Error ? error.name : typeof error,
+        },
+        "Shutdown task failed",
+      );
+    }
   }
 
   logger.info(
@@ -87,15 +89,19 @@ export function registerShutdownHandlers(options: RegisterShutdownOptions): void
     void gracefulShutdown({ server: tls, cleanup: options.cleanup, timeoutMs: options.timeoutMs })
       .catch((error) => {
         logger.error(
-          { event: "shutdown_failed", err: error instanceof Error ? error.message : String(error) },
+          {
+            event: "shutdown_failed",
+            errorType: error instanceof Error ? error.name : typeof error,
+          },
           "Graceful shutdown failed",
         );
+        if (options.exit !== false) process.exitCode = 1;
       })
       .finally(() => {
-        if (options.exit !== false) process.exit(0);
+        if (options.exit !== false && process.exitCode === undefined) process.exitCode = 0;
       });
   };
 
-  process.once("SIGTERM", () => handle("SIGTERM"));
-  process.once("SIGINT", () => handle("SIGINT"));
+  process.on("SIGTERM", () => handle("SIGTERM"));
+  process.on("SIGINT", () => handle("SIGINT"));
 }

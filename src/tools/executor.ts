@@ -34,7 +34,42 @@ function errorResult(error: AppError): CallToolResult {
  * handler -> audit. Errors are converted into safe MCP error results; internal
  * details never reach the client.
  */
-export async function executeTool({
+let activeToolCalls = 0;
+const idleWaiters = new Set<() => void>();
+
+export async function waitForActiveToolCalls(timeoutMs: number): Promise<boolean> {
+  if (activeToolCalls === 0) return true;
+  let timer: NodeJS.Timeout | undefined;
+  let complete!: () => void;
+  const drained = new Promise<boolean>((resolve) => {
+    complete = () => resolve(true);
+    idleWaiters.add(complete);
+  });
+  const finished = await Promise.race([
+    drained,
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  if (!finished) idleWaiters.delete(complete);
+  return finished;
+}
+
+export async function executeTool(input: ExecuteToolInput): Promise<CallToolResult> {
+  activeToolCalls += 1;
+  try {
+    return await executeToolInternal(input);
+  } finally {
+    activeToolCalls -= 1;
+    if (activeToolCalls === 0) {
+      for (const resolve of idleWaiters) resolve();
+      idleWaiters.clear();
+    }
+  }
+}
+
+async function executeToolInternal({
   tool,
   rawInput,
   ctx,
@@ -117,7 +152,7 @@ export async function executeTool({
           tenantId: ctx.principal.tenantId,
           userId: ctx.principal.userId,
           durationMs: Date.now() - startedAt,
-          err: error instanceof Error ? { message: error.message, stack: error.stack } : undefined,
+          errorType: error instanceof Error ? error.name : typeof error,
         },
         "Tool call failed",
       );
