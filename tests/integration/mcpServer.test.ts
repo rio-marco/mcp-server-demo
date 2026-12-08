@@ -215,6 +215,13 @@ describe("MCP streamable HTTP server", () => {
     await expect(connectMcpClient(testServer.url)).rejects.toBeInstanceOf(Error);
   });
 
+  it("reports a connection failure when the MCP endpoint is unavailable", async () => {
+    const unavailable = new URL("http://127.0.0.1:1/mcp");
+    await expect(connectMcpClient(unavailable, "invalid-but-not-logged")).rejects.toBeInstanceOf(
+      Error,
+    );
+  });
+
   it("rejects tampered and expired tokens", async () => {
     const valid = await mintDevToken(config, claims());
     const tampered = `${valid.slice(0, -2)}xx`;
