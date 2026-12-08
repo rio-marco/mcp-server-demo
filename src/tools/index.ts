@@ -1,0 +1,24 @@
+import { createReportTool } from "./createReport.js";
+import { getDashboardStatsTool } from "./getDashboardStats.js";
+import { getUserProfileTool } from "./getUserProfile.js";
+import { listReportsTool } from "./listReports.js";
+import type { ToolDefinition } from "./types.js";
+
+export const tools: ToolDefinition[] = [
+  getUserProfileTool,
+  getDashboardStatsTool,
+  createReportTool,
+  listReportsTool,
+];
+
+const byName = new Map<string, ToolDefinition>(tools.map((tool) => [tool.name, tool]));
+
+export function getTool(name: string): ToolDefinition | undefined {
+  return byName.get(name);
+}
+
+export function toolNames(): string[] {
+  return tools.map((tool) => tool.name);
+}
+
+export type { ToolContext, ToolDefinition } from "./types.js";
