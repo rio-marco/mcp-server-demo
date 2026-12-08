@@ -35,6 +35,50 @@ describe("permission policy", () => {
     );
     expect(permissions).not.toContain("unknown:permission");
   });
+
+  it("keeps generic MCP scopes separate from invoice permissions", () => {
+    const readPermissions = computeEffectivePermissions({ roles: [], scopes: ["mcp:read"] });
+    expect(readPermissions).toEqual(
+      expect.arrayContaining(["profile:read", "stats:read", "report:read"]),
+    );
+    expect(readPermissions).not.toContain("invoice:read");
+
+    const writePermissions = computeEffectivePermissions({ roles: [], scopes: ["mcp:write"] });
+    expect(writePermissions).toContain("report:write");
+    expect(writePermissions).not.toContain("invoice:write");
+  });
+
+  it("grants invoice permissions through explicit invoice scopes", () => {
+    expect(computeEffectivePermissions({ roles: [], scopes: ["invoice:read"] })).toContain(
+      "invoice:read",
+    );
+    expect(computeEffectivePermissions({ roles: [], scopes: ["invoice:write"] })).toContain(
+      "invoice:write",
+    );
+  });
+
+  it("preserves the intended invoice role permissions and report scope behavior", () => {
+    const analyst = computeEffectivePermissions({ roles: ["analyst"], scopes: [] });
+    const admin = computeEffectivePermissions({ roles: ["admin"], scopes: [] });
+    const member = computeEffectivePermissions({ roles: ["member"], scopes: [] });
+    const viewer = computeEffectivePermissions({ roles: ["viewer"], scopes: [] });
+
+    for (const permissions of [analyst, admin]) {
+      expect(permissions).toContain("invoice:read");
+      expect(permissions).toContain("invoice:write");
+    }
+    expect(member).not.toContain("invoice:read");
+    expect(member).toContain("invoice:write");
+    expect(viewer).toContain("invoice:read");
+    expect(viewer).not.toContain("invoice:write");
+
+    const reportRead = computeEffectivePermissions({ roles: [], scopes: ["mcp:read"] });
+    const reportWrite = computeEffectivePermissions({ roles: [], scopes: ["mcp:write"] });
+    expect(reportRead).toEqual(
+      expect.arrayContaining(["profile:read", "stats:read", "report:read"]),
+    );
+    expect(reportWrite).toContain("report:write");
+  });
 });
 
 describe("authorizeToolCall", () => {

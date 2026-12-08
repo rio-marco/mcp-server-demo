@@ -1,4 +1,6 @@
 import type { Principal } from "../types/principal.js";
+import type { InvoiceDoc } from "../models/invoice.js";
+import { paiseToRupees } from "./money.js";
 
 const SENSITIVE_KEY =
   /(pass(word|phrase)?|secret|token|authorization|cookie|api[-_]?key|private[-_]?key|credential)/i;
@@ -47,14 +49,17 @@ export interface UserProfileSource {
  * Returns only the fields safe to return over MCP. Never includes password
  * hashes, tokens, internal ids, or database-only metadata.
  */
-export function toSafeUserProfile(user: UserProfileSource): SafeUserProfile {
+export function toSafeUserProfile(
+  user: UserProfileSource,
+  effectiveAccess?: Pick<Principal, "roles" | "permissions">,
+): SafeUserProfile {
   return {
     id: user.externalId,
     tenantId: user.tenantId,
     email: user.email,
     displayName: user.displayName,
-    roles: [...user.roles].sort(),
-    permissions: [...user.permissions].sort(),
+    roles: [...(effectiveAccess?.roles ?? user.roles)].sort(),
+    permissions: [...(effectiveAccess?.permissions ?? user.permissions)].sort(),
     status: user.status,
     createdAt: user.createdAt ? user.createdAt.toISOString() : null,
   };
@@ -95,6 +100,51 @@ export function toSafeReport(report: ReportSource): SafeReport {
     priority: report.priority,
     status: report.status,
     createdAt: (report.createdAt ?? new Date(0)).toISOString(),
+  };
+}
+
+export interface SafeInvoice {
+  id: string;
+  invoiceNumber: string;
+  customerName: string;
+  customerEmail?: string;
+  description: string;
+  lineItems: Array<{ description: string; quantity: number; unitPrice: string; amount: string }>;
+  currency: string;
+  subtotal: string;
+  taxRate?: string;
+  taxAmount: string;
+  totalAmount: string;
+  status: string;
+  invoiceDate: string;
+  dueDate?: string;
+  createdAt: string;
+}
+
+export function toSafeInvoice(invoice: InvoiceDoc & { _id: unknown }): SafeInvoice {
+  return {
+    id: String(invoice._id),
+    invoiceNumber: invoice.invoiceNumber,
+    customerName: invoice.customerName,
+    ...(invoice.customerEmail ? { customerEmail: invoice.customerEmail } : {}),
+    description: invoice.description,
+    lineItems: invoice.lineItems.map((item) => ({
+      description: item.description,
+      quantity: item.quantity,
+      unitPrice: paiseToRupees(item.unitPricePaise),
+      amount: paiseToRupees(item.amountPaise),
+    })),
+    currency: invoice.currency,
+    subtotal: paiseToRupees(invoice.subtotalPaise),
+    ...(invoice.taxRateBps !== undefined
+      ? { taxRate: `${(invoice.taxRateBps / 100).toFixed(2)}%` }
+      : {}),
+    taxAmount: paiseToRupees(invoice.taxAmountPaise),
+    totalAmount: paiseToRupees(invoice.totalAmountPaise),
+    status: invoice.status,
+    invoiceDate: invoice.invoiceDate.toISOString(),
+    ...(invoice.dueDate ? { dueDate: invoice.dueDate.toISOString() } : {}),
+    createdAt: invoice.createdAt.toISOString(),
   };
 }
 

@@ -35,6 +35,8 @@ export const PERMISSIONS = {
   STATS_READ: "stats:read",
   REPORT_READ: "report:read",
   REPORT_WRITE: "report:write",
+  INVOICE_READ: "invoice:read",
+  INVOICE_WRITE: "invoice:write",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

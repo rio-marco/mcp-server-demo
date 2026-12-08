@@ -1,6 +1,7 @@
 import type { Config } from "../config/index.js";
 import { getLogger } from "../logging/index.js";
 import { AuditLog } from "../models/auditLog.js";
+import { Invoice } from "../models/invoice.js";
 import { Report } from "../models/report.js";
 import { User } from "../models/user.js";
 
@@ -10,7 +11,7 @@ import { User } from "../models/user.js";
  * in production.
  */
 export async function ensureIndexes(config: Config): Promise<void> {
-  await Promise.all([User.init(), Report.init(), AuditLog.init()]);
+  await Promise.all([User.init(), Report.init(), Invoice.init(), AuditLog.init()]);
 
   if (config.audit.retentionDays !== undefined) {
     await AuditLog.collection.createIndex(

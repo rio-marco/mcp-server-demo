@@ -1,7 +1,10 @@
 import { createReportTool } from "./createReport.js";
+import { createInvoiceTool } from "./createInvoice.js";
+import { getInvoiceTool } from "./getInvoice.js";
 import { getDashboardStatsTool } from "./getDashboardStats.js";
 import { getUserProfileTool } from "./getUserProfile.js";
 import { listReportsTool } from "./listReports.js";
+import { listInvoicesTool } from "./listInvoices.js";
 import type { ToolDefinition } from "./types.js";
 
 export const tools: ToolDefinition[] = [
@@ -9,6 +12,9 @@ export const tools: ToolDefinition[] = [
   getDashboardStatsTool,
   createReportTool,
   listReportsTool,
+  createInvoiceTool,
+  getInvoiceTool,
+  listInvoicesTool,
 ];
 
 const byName = new Map<string, ToolDefinition>(tools.map((tool) => [tool.name, tool]));

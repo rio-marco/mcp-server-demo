@@ -27,6 +27,6 @@ export const getUserProfileTool = defineTool({
   outputSchema,
   async handler(_input, ctx) {
     const user = await resolveUser(ctx.principal);
-    return toSafeUserProfile(user);
+    return toSafeUserProfile(user, ctx.principal);
   },
 });

@@ -6,7 +6,32 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 const endpoint = process.env.MCP_SERVER_URL ?? "http://localhost:8080/mcp";
 const token = process.env.DEMO_AUTH_TOKEN;
 const createReport = process.argv.includes("--create-report");
+const createInvoice = process.argv.includes("--create-invoice");
+const invoiceIdOption = process.argv.find((arg) => arg.startsWith("--get-invoice"));
+const listInvoices = process.argv.includes("--list-invoices");
+const invoiceStatusOption = process.argv.find((arg) => arg.startsWith("--invoice-status"));
 const timeoutMs = Number(process.env.MCP_CLIENT_TIMEOUT_MS ?? "15000");
+
+function parseInvoiceId(option: string | undefined): string | undefined {
+  if (!option) return undefined;
+  const match = /^--get-invoice=(.*)$/.exec(option);
+  if (!match || !match[1]) {
+    throw new Error("Use --get-invoice=<24-character MongoDB invoice ID>.");
+  }
+  if (!/^[a-f\d]{24}$/i.test(match[1])) {
+    throw new Error("Invoice ID must be a 24-character hexadecimal MongoDB ID.");
+  }
+  return match[1];
+}
+
+function parseInvoiceStatus(option: string | undefined): "DRAFT" | undefined {
+  if (!option) return undefined;
+  const match = /^--invoice-status=(.+)$/.exec(option);
+  if (!match || match[1] !== "DRAFT") {
+    throw new Error("Use --invoice-status=DRAFT.");
+  }
+  return "DRAFT";
+}
 
 function safeError(error: unknown): string {
   const message = error instanceof Error ? error.message : "Unknown error";
@@ -14,6 +39,11 @@ function safeError(error: unknown): string {
 }
 
 async function main(): Promise<void> {
+  const invoiceId = parseInvoiceId(invoiceIdOption);
+  const invoiceStatus = parseInvoiceStatus(invoiceStatusOption);
+  if (invoiceStatus && !listInvoices) {
+    throw new Error("--invoice-status can only be used with --list-invoices.");
+  }
   if (!token) throw new Error("DEMO_AUTH_TOKEN is required. Set it in the environment.");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) {
     throw new Error("MCP_CLIENT_TIMEOUT_MS must be between 1000 and 120000.");
@@ -68,6 +98,41 @@ async function main(): Promise<void> {
       if (result.isError) throw new Error(`create_report failed: ${resultText(result)}`);
       console.log(
         `create_report result: ${JSON.stringify(result.structuredContent ?? result.content, null, 2)}`,
+      );
+    }
+    if (createInvoice) {
+      const result = await client.callTool({
+        name: "create_invoice",
+        arguments: {
+          customerName: "ABC Company",
+          description: "Website Development",
+          lineItems: [{ description: "Website Development", quantity: 1, unitPrice: "25000.00" }],
+          currency: "INR",
+        },
+      });
+      if (result.isError) throw new Error(`create_invoice failed: ${resultText(result)}`);
+      console.log(
+        `create_invoice result: ${JSON.stringify(result.structuredContent ?? result.content, null, 2)}`,
+      );
+    }
+    if (invoiceId) {
+      const result = await client.callTool({
+        name: "get_invoice",
+        arguments: { invoiceId },
+      });
+      if (result.isError) throw new Error(`get_invoice failed: ${resultText(result)}`);
+      console.log(
+        `get_invoice result: ${JSON.stringify(result.structuredContent ?? result.content, null, 2)}`,
+      );
+    }
+    if (listInvoices) {
+      const result = await client.callTool({
+        name: "list_invoices",
+        arguments: { limit: 20, ...(invoiceStatus ? { status: invoiceStatus } : {}) },
+      });
+      if (result.isError) throw new Error(`list_invoices failed: ${resultText(result)}`);
+      console.log(
+        `list_invoices result: ${JSON.stringify(result.structuredContent ?? result.content, null, 2)}`,
       );
     }
   } catch (error) {

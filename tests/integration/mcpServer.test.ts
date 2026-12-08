@@ -73,9 +73,12 @@ describe("MCP streamable HTTP server", () => {
 
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "create_invoice",
       "create_report",
       "get_dashboard_stats",
+      "get_invoice",
       "get_user_profile",
+      "list_invoices",
       "list_reports",
     ]);
 
@@ -99,6 +102,57 @@ describe("MCP streamable HTTP server", () => {
     const user = await User.findOne({ tenantId: "acme", externalId: "alice" });
     expect(user).not.toBeNull();
     expect(user?.status).toBe("active");
+  });
+
+  it("returns verified effective roles and permissions while preserving stored profile fields", async () => {
+    const createdAt = new Date("2024-01-02T03:04:05.000Z");
+    await User.create({
+      tenantId: "acme",
+      externalId: "alice",
+      email: "stored@example.test",
+      displayName: "Stored Alice",
+      roles: ["viewer"],
+      permissions: ["profile:read", "invoice:read"],
+      status: "active",
+      createdAt,
+    });
+    const { client } = await connectClient({ userId: "alice", tenantId: "acme" });
+
+    const result = await client.callTool({ name: "get_user_profile", arguments: {} });
+    expect(result.isError).not.toBe(true);
+    expect(structured(result)).toMatchObject({
+      id: "alice",
+      tenantId: "acme",
+      email: "stored@example.test",
+      displayName: "Stored Alice",
+      roles: ["analyst"],
+      permissions: expect.arrayContaining(["invoice:read", "invoice:write"]),
+      status: "active",
+      createdAt: createdAt.toISOString(),
+    });
+    const stored = await User.findOne({ tenantId: "acme", externalId: "alice" });
+    expect(stored?.roles).toEqual(["viewer"]);
+    expect(stored?.permissions).toEqual(["profile:read", "invoice:read"]);
+    expect(stored?.email).toBe("stored@example.test");
+    expect(stored?.displayName).toBe("Stored Alice");
+    expect(stored?.createdAt.toISOString()).toBe(createdAt.toISOString());
+  });
+
+  it("keeps suspended users forbidden from get_user_profile", async () => {
+    await User.create({
+      tenantId: "acme",
+      externalId: "alice",
+      email: "stored@example.test",
+      displayName: "Stored Alice",
+      roles: ["analyst"],
+      permissions: ["profile:read"],
+      status: "suspended",
+    });
+    const { client } = await connectClient({ userId: "alice", tenantId: "acme" });
+
+    const result = await client.callTool({ name: "get_user_profile", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain("suspended");
   });
 
   it("ignores/rejects identity smuggled through tool arguments", async () => {
