@@ -1,6 +1,6 @@
 # API Reference
 
-Base URL is `PUBLIC_BASE_URL` (default `http://localhost:8080`). All MCP requests require
+Base URL is `PUBLIC_BASE_URL` (local development default: `http://127.0.0.1:8080`). All MCP requests require
 `Authorization: Bearer <access token>`.
 
 ## HTTP endpoints
@@ -199,7 +199,7 @@ bounded and never include tokens, user ids, tenant ids, or raw URLs.
 TOKEN=$(npm run dev:token -- --user=demo-user --tenant=demo-tenant --roles=analyst 2>/dev/null | tail -1)
 
 # 1) initialize (capture the session id)
-curl -si http://localhost:8080/mcp \
+curl -si http://127.0.0.1:8080/mcp \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -208,13 +208,15 @@ curl -si http://localhost:8080/mcp \
 # 2) send notifications/initialized and then call a tool, reusing Mcp-Session-Id
 ```
 
+For network/LAN deployment, use the HTTPS `PUBLIC_BASE_URL` and `AUTH_MODE=jwt`; `AUTH_MODE=dev` is loopback-only.
+
 Most clients should use the official SDK instead:
 
 ```ts
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const transport = new StreamableHTTPClientTransport(new URL("http://localhost:8080/mcp"), {
+const transport = new StreamableHTTPClientTransport(new URL("http://127.0.0.1:8080/mcp"), {
   requestInit: { headers: { Authorization: `Bearer ${token}` } },
 });
 const client = new Client({ name: "example", version: "1.0.0" });

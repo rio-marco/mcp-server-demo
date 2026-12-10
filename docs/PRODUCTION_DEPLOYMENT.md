@@ -97,6 +97,10 @@ TRUST_PROXY=127.0.0.1/32
 MONGODB_URI=mongodb://db.internal/bai_mcp?tls=true
 ```
 
+For a separate proxy on a private network, set `HOST` to the private interface and
+`TRUST_PROXY` to that proxy's exact IP/CIDR. Do not use `AUTH_MODE=dev` on a network
+interface.
+
 Use the exact issuer string configured by the identity provider; its trailing slash, if any,
 must match the signed `iss`. Configure claim maps when provider role/scope/permission names
 differ from internal policy names. Confirm that the token audience identifies this MCP

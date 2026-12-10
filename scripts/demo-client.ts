@@ -3,7 +3,7 @@ import "dotenv/config";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const endpoint = process.env.MCP_SERVER_URL ?? "http://localhost:8080/mcp";
+const endpoint = process.env.MCP_SERVER_URL ?? "http://127.0.0.1:8080/mcp";
 const token = process.env.DEMO_AUTH_TOKEN;
 const createReport = process.argv.includes("--create-report");
 const createInvoice = process.argv.includes("--create-invoice");

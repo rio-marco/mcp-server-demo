@@ -73,6 +73,10 @@ describe("MCP streamable HTTP server", () => {
 
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "coinremitter_create_invoice",
+      "coinremitter_get_crypto_to_fiat_rate",
+      "coinremitter_get_invoice",
+      "coinremitter_get_supported_currencies",
       "create_invoice",
       "create_report",
       "get_dashboard_stats",
@@ -270,7 +274,7 @@ describe("MCP streamable HTTP server", () => {
   });
 
   it("reports a connection failure when the MCP endpoint is unavailable", async () => {
-    const unavailable = new URL("http://127.0.0.1:1/mcp");
+    const unavailable = new URL("http://192.168.0.131:1/mcp");
     await expect(connectMcpClient(unavailable, "invalid-but-not-logged")).rejects.toBeInstanceOf(
       Error,
     );

@@ -135,8 +135,10 @@ does not mean OAuth authorization is implemented here.
 - `AUTH_JIT_PROVISION=false` unless intentional; provision users out-of-band.
 - Set `MCP_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` for the deployment domain; CORS values
   must be explicit HTTPS origins, never `*`.
-- Set `HOST=127.0.0.1` for a same-host proxy, or a private interface for a separate proxy;
-  firewall the Node listener. Dev auth is restricted to loopback and must never be tunneled.
+- For local development only, keep `HOST=127.0.0.1` with `AUTH_MODE=dev`. For a same-host
+  reverse proxy use `HOST=127.0.0.1` with `AUTH_MODE=jwt`; for a separate proxy use a
+  private interface and firewall the Node listener. Dev auth is restricted to loopback and
+  must never be tunneled.
 - Configure `TRUST_PROXY` with the immediate proxy IP/CIDR only. Nginx must overwrite
   `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto` based on the connection.
 - Set `MONGODB_URI` with TLS enabled and certificate verification intact; restrict database

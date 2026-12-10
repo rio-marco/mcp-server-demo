@@ -21,12 +21,13 @@ cp .env.example .env
 ```
 
 Set `MONGODB_URI` to your local or isolated demo database, such as
-`mongodb://127.0.0.1:27017/bai_mcp_demo`. For this local-only flow use
-`AUTH_MODE=dev`, `NODE_ENV=development`, and matching `PUBLIC_BASE_URL` and
-`DEV_AUTH_AUDIENCE` values (`http://localhost:8080` by default). The checked-in example
-secret is illustrative; replace it for your local setup. Never use dev auth in production.
+`mongodb://127.0.0.1:27017/bai_mcp_demo`. For this local-only flow keep
+`AUTH_MODE=dev`, `NODE_ENV=development`, `HOST=127.0.0.1`, and matching `PUBLIC_BASE_URL`
+and `DEV_AUTH_AUDIENCE` values (`http://127.0.0.1:8080` by default). Dev auth is
+loopback-only; do not bind it to a LAN IP. The checked-in example secret is illustrative;
+replace it for your local setup. Never use dev auth in production.
 
-The demo client reads `MCP_SERVER_URL` (default `http://localhost:8080/mcp`),
+The demo client reads `MCP_SERVER_URL` (default `http://127.0.0.1:8080/mcp`),
 `MCP_CLIENT_TIMEOUT_MS` (default `15000`) and `DEMO_AUTH_TOKEN`. Set the token only in your
 shell; do not add it to `.env`, source control, screenshots or logs.
 
@@ -40,11 +41,11 @@ The server connects to MongoDB and builds indexes before listening. Check livene
 readiness in another terminal:
 
 ```bash
-curl http://localhost:8080/healthz
-curl http://localhost:8080/readyz
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/readyz
 ```
 
-MCP endpoint: `http://localhost:8080/mcp`.
+MCP endpoint: `http://127.0.0.1:8080/mcp`.
 
 ## Mint a demo token and connect
 
@@ -54,7 +55,7 @@ without echoing or saving it in the repository:
 
 ```bash
 export DEMO_AUTH_TOKEN="$(npm run --silent dev:token -- --user=demo-user --tenant=demo-tenant --roles=analyst --scopes=mcp:read,mcp:write)"
-export MCP_SERVER_URL=http://localhost:8080/mcp
+export MCP_SERVER_URL=http://127.0.0.1:8080/mcp
 npm run demo:client
 ```
 
@@ -76,7 +77,7 @@ Tool names/descriptions are printed first, followed by formatted structured JSON
 example:
 
 ```text
-Connected and initialized: http://localhost:8080/mcp
+Connected and initialized: http://127.0.0.1:8080/mcp
 Available tools:
 - get_user_profile: Get the authenticated user's profile.
 - get_dashboard_stats: Summarize the caller's report activity.

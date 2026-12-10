@@ -33,6 +33,9 @@ describe("config", () => {
     expect(() => loadConfig(makeTestEnv({ HOST: "0.0.0.0" }))).toThrow(
       /may only bind to localhost/,
     );
+    expect(() => loadConfig(makeTestEnv({ HOST: "192.168.0.131" }))).toThrow(
+      /may only bind to localhost/,
+    );
   });
 
   it("parses comma separated CORS origins", () => {
@@ -56,7 +59,7 @@ describe("config", () => {
       NODE_ENV: "production",
       PUBLIC_BASE_URL: "https://mcp.example.com",
       OAUTH_AUTHORIZATION_SERVER: "https://auth.example.com",
-      MONGODB_URI: "mongodb://127.0.0.1:27017/bai?tls=true",
+      MONGODB_URI: "mongodb://192.168.0.131:27017/bai?tls=true",
       LOG_LEVEL: "silent",
     };
 

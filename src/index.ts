@@ -10,12 +10,17 @@ import { createLogger, getLogger, setRootLogger } from "./logging/index.js";
 import { registerShutdownHandlers } from "./server/shutdown.js";
 import type { McpSessionManager } from "./server/sessionManager.js";
 import { waitForActiveToolCalls } from "./tools/executor.js";
+import { reportStartupFailure, type StartupStage } from "./server/startupFailure.js";
+
+let startupStage: StartupStage = "configuration";
+let startupLogger: ReturnType<typeof createLogger> | undefined;
 
 async function main(): Promise<void> {
   const config = loadConfig();
   setConfig(config);
 
   const logger = createLogger(config);
+  startupLogger = logger;
   setRootLogger(logger);
 
   logger.info(
@@ -29,12 +34,16 @@ async function main(): Promise<void> {
     "Starting BAI MCP server",
   );
 
+  startupStage = "database-connection";
   await connectToDatabase(config);
+  startupStage = "database-indexes";
   await ensureIndexes(config);
 
+  startupStage = "http-setup";
   const app = createApp({ config });
   const server = createServer({ maxHeaderSize: config.security.maxHeaderSizeBytes }, app);
 
+  startupStage = "http-listen";
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, config.host, () => {
@@ -57,6 +66,7 @@ async function main(): Promise<void> {
     "MCP server listening",
   );
 
+  startupStage = "http-setup";
   registerShutdownHandlers({
     server,
     cleanup: [
@@ -83,8 +93,7 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch(() => {
-  // Startup failures happen before request context exists; write to stderr only.
-  process.stderr.write("Fatal startup error. Check configuration and service connectivity.\n");
+main().catch((error: unknown) => {
+  reportStartupFailure(startupStage, error, startupLogger);
   process.exitCode = 1;
 });

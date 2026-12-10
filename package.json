@@ -23,6 +23,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "dev:token": "tsx scripts/dev-token.ts",
+    "token:lan": "tsx scripts/local-rsa-token.ts",
     "demo:client": "tsx scripts/demo-client.ts"
   },
   "dependencies": {

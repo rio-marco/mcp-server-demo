@@ -8,7 +8,8 @@ cp .env.example .env
 npm run dev
 ```
 
-For local development use `AUTH_MODE=dev` and mint tokens:
+For local development keep `HOST=127.0.0.1`, `PUBLIC_BASE_URL=http://127.0.0.1:8080`, and
+`DEV_AUTH_AUDIENCE=http://127.0.0.1:8080` with `AUTH_MODE=dev`. Mint tokens with:
 
 ```bash
 npm run dev:token -- --user=alice --tenant=acme --roles=analyst --scopes=mcp:read,mcp:write
@@ -16,8 +17,10 @@ npm run dev:token -- --user=alice --tenant=acme --roles=analyst --scopes=mcp:rea
 
 Options: `--user`, `--tenant`, `--roles` (comma separated), `--scopes`, `--email`, `--name`,
 `--ttl` (seconds). Dev tokens are refused when `AUTH_MODE=jwt`.
-Dev mode binds to loopback only. Set `AUTH_MODE=jwt` with HTTPS and a trusted issuer for
-networked deployments; do not expose the local dev endpoint through a tunnel.
+
+`AUTH_MODE=dev` is loopback-only. For LAN or remote access use `AUTH_MODE=jwt`, bind
+`HOST` to the intended interface, set `PUBLIC_BASE_URL` to the real HTTPS URL, configure
+`JWT_ISSUER`/`JWT_AUDIENCE`/JWKS or a pinned key, and do not expose dev auth through a tunnel.
 
 For a local stdio MCP client, build the project and configure it to launch
 `node /absolute/path/to/dist/stdio.js`. Set `MCP_STDIO_ACCESS_TOKEN` in the client process

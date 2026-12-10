@@ -46,10 +46,10 @@ for repeatable HTTP and stdio examples.
 ```bash
 npm install
 cp .env.example .env          # edit values as needed
-npm run dev                   # tsx watch on http://localhost:8080
+npm run dev                   # tsx watch on http://127.0.0.1:8080
 ```
 
-Mint a local development token (only valid when `AUTH_MODE=dev`):
+Mint a local development token (only valid when `AUTH_MODE=dev` and the server is bound to loopback):
 
 ```bash
 npm run dev:token -- --user=demo-user --tenant=demo-tenant --roles=analyst
@@ -59,10 +59,19 @@ Smoke test the MCP endpoint with the MCP Inspector or any Streamable HTTP client
 
 ```bash
 npx @modelcontextprotocol/inspector
-# Transport: Streamable HTTP, URL: http://localhost:8080/mcp
+# Transport: Streamable HTTP, URL: http://127.0.0.1:8080/mcp
 # Add header: Authorization: Bearer <token>
 ```
 
+
+
+## Demo client
+
+`demo-client/` provides a browser UI for connecting to MCP servers, discovering tools, and executing them. It supports:
+- Natural Language Prompt mode with deterministic local planning (no OpenAI key or external AI API required)
+- Manual Tool Calling mode, with schema-driven forms and explicit confirmation for write tools
+
+The demo client manages MCP bearer credentials on the backend only (never in browser). See [`demo-client/README.md`](demo-client/README.md) and `demo-client/.env.example`.
 ## Scripts
 
 | Script                            | Description                                   |
@@ -103,11 +112,11 @@ same database and authentication environment used by the server. Example client 
   "args": ["/absolute/path/to/mcp-server-demo/dist/stdio.js"],
   "env": {
     "MONGODB_URI": "mongodb://127.0.0.1:27017/bai_mcp",
-    "PUBLIC_BASE_URL": "http://localhost:8080",
+    "PUBLIC_BASE_URL": "http://127.0.0.1:8080",
     "AUTH_MODE": "dev",
     "DEV_AUTH_JWT_SECRET": "replace-with-a-random-local-secret-of-32-or-more-characters",
     "DEV_AUTH_ISSUER": "bai-dev-issuer",
-    "DEV_AUTH_AUDIENCE": "http://localhost:8080",
+    "DEV_AUTH_AUDIENCE": "http://127.0.0.1:8080",
     "MCP_STDIO_ACCESS_TOKEN": "replace-with-a-short-lived-token"
   }
 }

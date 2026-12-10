@@ -50,6 +50,10 @@ const rawSchema = z.object({
   DEV_AUTH_ISSUER: z.string().optional(),
   DEV_AUTH_AUDIENCE: z.string().optional(),
 
+  COINREMITTER_BASE_URL: z.string().optional(),
+  COINREMITTER_API_KEY: z.string().optional(),
+  COINREMITTER_API_PASSWORD: z.string().optional(),
+
   OAUTH_AUTHORIZATION_SERVER: z.string().optional(),
   OAUTH_SCOPES_SUPPORTED: z.string().optional(),
 
@@ -137,6 +141,12 @@ export interface MetricsConfig {
   token?: string;
 }
 
+export interface CoinremitterConfig {
+  baseUrl: string;
+  apiKey?: string;
+  apiPassword?: string;
+}
+
 export interface Config {
   nodeEnv: NodeEnv;
   isProduction: boolean;
@@ -155,6 +165,7 @@ export interface Config {
   oauth: { authorizationServer: string; scopesSupported: string[] };
   security: SecurityConfig;
   metrics: MetricsConfig;
+  coinremitter: CoinremitterConfig;
   audit: { retentionDays?: number };
   jitProvision: boolean;
 }
@@ -518,7 +529,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   );
   const scopesSupported = parseList(raw.OAUTH_SCOPES_SUPPORTED);
   if (scopesSupported.length === 0) {
-    scopesSupported.push("mcp:read", "mcp:write", "profile:read", "stats:read", "report:write");
+    scopesSupported.push(
+      "mcp:read",
+      "mcp:write",
+      "profile:read",
+      "stats:read",
+      "report:write",
+      "invoice:read",
+      "invoice:write",
+    );
   }
 
   const corsAllowedOrigins = parseList(raw.CORS_ALLOWED_ORIGINS).map((origin) => {
@@ -549,6 +568,25 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     if (metricsToken.length < 16) {
       throw new ConfigurationError("METRICS_TOKEN must be at least 16 characters.");
     }
+  }
+
+  const coinremitterBase = nonEmpty(raw.COINREMITTER_BASE_URL) ?? "http://192.168.0.140:3005/v1";
+  let coinremitterUrl: URL;
+  try {
+    coinremitterUrl = new URL(coinremitterBase);
+  } catch {
+    throw new ConfigurationError("COINREMITTER_BASE_URL must be a valid absolute URL.");
+  }
+  if (
+    !["http:", "https:"].includes(coinremitterUrl.protocol) ||
+    coinremitterUrl.username ||
+    coinremitterUrl.password ||
+    coinremitterUrl.search ||
+    coinremitterUrl.hash
+  ) {
+    throw new ConfigurationError(
+      "COINREMITTER_BASE_URL must use HTTP(S) and must not contain credentials, query, or fragment.",
+    );
   }
 
   return {
@@ -657,6 +695,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ),
     },
     metrics: metricsEnabled ? { enabled: true, token: metricsToken as string } : { enabled: false },
+    coinremitter: {
+      baseUrl: `${coinremitterUrl.origin}${coinremitterUrl.pathname.replace(/\/+$/, "")}`,
+      ...(nonEmpty(raw.COINREMITTER_API_KEY)
+        ? { apiKey: nonEmpty(raw.COINREMITTER_API_KEY) as string }
+        : {}),
+      ...(nonEmpty(raw.COINREMITTER_API_PASSWORD)
+        ? { apiPassword: nonEmpty(raw.COINREMITTER_API_PASSWORD) as string }
+        : {}),
+    },
     audit: retentionDays !== undefined ? { retentionDays } : {},
     jitProvision: parseBoolean(raw.AUTH_JIT_PROVISION, !isProduction),
   };

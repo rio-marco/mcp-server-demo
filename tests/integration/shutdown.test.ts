@@ -8,7 +8,7 @@ import { gracefulShutdown } from "../../src/server/shutdown.js";
 function listen(server: Server): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, "192.168.0.131", () => {
       const address = server.address() as AddressInfo;
       resolve(address.port);
     });
@@ -71,7 +71,7 @@ describe("graceful shutdown", () => {
       finishResponse = () => res.end("drained");
     });
     const port = await listen(server);
-    const responsePromise = fetch(`http://127.0.0.1:${port}/work`);
+    const responsePromise = fetch(`http://192.168.0.131:${port}/work`);
     await started;
 
     let cleanupCalled = false;

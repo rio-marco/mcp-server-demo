@@ -101,9 +101,9 @@ describe("external JWT identity provider", () => {
       res.writeHead(200, { "content-type": "application/jwk-set+json" });
       res.end(JSON.stringify({ keys: jwksKeys }));
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => server.listen(0, "192.168.0.131", resolve));
     const address = server.address() as AddressInfo;
-    jwksUri = `http://127.0.0.1:${address.port}/jwks`;
+    jwksUri = `http://192.168.0.131:${address.port}/jwks`;
   });
 
   afterAll(async () => {

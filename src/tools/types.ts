@@ -15,6 +15,7 @@ export interface ToolDefinition {
   title: string;
   description: string;
   access: AccessMode;
+  openWorldHint?: boolean;
   requiredPermission: Permission;
   inputSchema: z.ZodType;
   outputSchema: z.ZodType;
@@ -26,6 +27,7 @@ interface DefineToolConfig<I extends z.ZodType, O extends z.ZodType> {
   title: string;
   description: string;
   access: AccessMode;
+  openWorldHint?: boolean;
   requiredPermission: Permission;
   inputSchema: I;
   outputSchema: O;
@@ -55,6 +57,7 @@ export function defineTool<I extends z.ZodType, O extends z.ZodType>(
     title: config.title,
     description: config.description,
     access: config.access,
+    ...(config.openWorldHint !== undefined ? { openWorldHint: config.openWorldHint } : {}),
     requiredPermission: config.requiredPermission,
     inputSchema: config.inputSchema,
     outputSchema: config.outputSchema,

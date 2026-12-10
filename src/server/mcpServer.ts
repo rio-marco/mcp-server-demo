@@ -8,6 +8,7 @@ import type { Principal } from "../types/principal.js";
 import { executeTool } from "../tools/executor.js";
 import { tools } from "../tools/index.js";
 import type { ToolContext } from "../tools/types.js";
+import type { ToolDefinition } from "../tools/types.js";
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -40,6 +41,15 @@ function readString(bag: Record<string, unknown> | undefined, key: string): stri
 }
 
 export type ToolContextResolver = (authInfo: AuthInfo | undefined) => ToolContext | undefined;
+
+export function annotationsForTool(tool: ToolDefinition) {
+  return {
+    readOnlyHint: tool.access === "read",
+    destructiveHint: tool.access === "write",
+    idempotentHint: tool.access === "read",
+    openWorldHint: tool.openWorldHint ?? false,
+  };
+}
 
 function resolveHttpToolContext(authInfo: AuthInfo | undefined): ToolContext | undefined {
   const principal = readPrincipal(authInfo);
@@ -74,12 +84,7 @@ export function createMcpServer(
         description: tool.description,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
-        annotations: {
-          readOnlyHint: tool.access === "read",
-          destructiveHint: tool.access === "write",
-          idempotentHint: tool.access === "read",
-          openWorldHint: false,
-        },
+        annotations: annotationsForTool(tool),
       },
       async (args, extra) => {
         const ctx = resolveToolContext(extra.authInfo);

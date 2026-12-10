@@ -45,3 +45,4 @@ lib-cov/
 # Package manager / tooling
 .pnpm-store/
 .yarn/
+.local-keys/

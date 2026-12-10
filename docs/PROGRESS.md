@@ -146,3 +146,10 @@ remain planned.
 - `npm test` — 145 tests across 21 files passed.
 - `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build`, and
   `git diff --check` — passed.
+
+## Phase 11A — Generic multi-server demo client
+
+- Upgraded `demo-client/` to manage session-scoped remote Streamable HTTP connections, bearer credentials, tool discovery with pagination, refresh, disconnect, and removal.
+- Added AI proposal and explicitly labeled non-AI manual schema form modes. Both validate against discovered schemas and issue session-bound one-time write confirmations before MCP tool execution.
+- Added [GENERIC_MCP_CLIENT.md](GENERIC_MCP_CLIENT.md) with setup, authentication, discovery, execution, and limitations.
+- Scope: OAuth and stdio remain unsupported; connection state is in-memory. This MVP is not production-ready.

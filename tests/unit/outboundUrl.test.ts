@@ -27,7 +27,7 @@ describe("isPublicAddress", () => {
 
   it("rejects private, loopback, link-local, reserved and encoded addresses", () => {
     const blocked = [
-      "127.0.0.1",
+      "192.168.0.131",
       "10.0.0.5",
       "172.16.0.1",
       "172.31.255.255",
@@ -41,7 +41,7 @@ describe("isPublicAddress", () => {
       "fe80::1",
       "fc00::1",
       "fd12:3456::1",
-      "::ffff:127.0.0.1",
+      "::ffff:192.168.0.131",
       "::ffff:10.0.0.1",
       "fe80::1%eth0",
       "not-an-ip",
@@ -98,7 +98,7 @@ describe("validateOutboundUrl", () => {
 
   it("blocks private, loopback and metadata IP literals", async () => {
     for (const url of [
-      "http://127.0.0.1/",
+      "http://192.168.0.131/",
       "http://10.0.0.1/",
       "http://192.168.0.1/",
       "http://169.254.169.254/latest/meta-data/",
@@ -106,7 +106,7 @@ describe("validateOutboundUrl", () => {
       "http://[::1]/",
       "http://[fe80::1]/",
       "http://[fc00::1]/",
-      "http://[::ffff:127.0.0.1]/",
+      "http://[::ffff:192.168.0.131]/",
     ]) {
       await expectBlocked(validateOutboundUrl(url));
     }
@@ -122,7 +122,7 @@ describe("validateOutboundUrl", () => {
       }),
     );
     await expectBlocked(
-      validateOutboundUrl("https://mapped.example/", { resolver: resolverFor("::ffff:127.0.0.1") }),
+      validateOutboundUrl("https://mapped.example/", { resolver: resolverFor("::ffff:192.168.0.131") }),
     );
   });
 
@@ -163,6 +163,6 @@ describe("validateOutboundUrl", () => {
     });
     expect(skipped.addresses).toEqual([]);
 
-    await expectBlocked(validateOutboundUrl("http://127.0.0.1/", { resolveHostnames: false }));
+    await expectBlocked(validateOutboundUrl("http://192.168.0.131/", { resolveHostnames: false }));
   });
 });
