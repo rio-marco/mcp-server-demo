@@ -121,6 +121,9 @@ function extractProviderErrorMessage(payload: unknown, secrets: string[]): strin
     const sanitized = sanitizeResponse(value, secrets);
     if (typeof sanitized !== "string") continue;
 
+    // Control characters from provider error messages must be stripped before returning them.
+    // Control characters from provider error messages must be stripped before returning them.
+    // eslint-disable-next-line no-control-regex
     const message = sanitized.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
     if (!message || message === "[REDACTED]") continue;
 
